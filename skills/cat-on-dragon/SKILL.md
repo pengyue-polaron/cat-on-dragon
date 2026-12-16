@@ -34,7 +34,7 @@ Only after a lost background task or timeout, use `dragon_wait(names, toolSummar
 
 `dragon_status()` lists the workspace. Pass `allWorkspaces: true` to list all workspaces. Pass a name for run details, cache usage, logs and the resume command. Add `includeHistory: true` for archived thread IDs.
 
-When external work outlives a turn, track the original job ID with the available job waiter or scheduler. Check the job and its outputs before resubmitting.
+Keep external waits out of model turns. Ask for the route, job IDs and next decision at submission. Use one background command for the batch and verify the result on notification. Only check startup separately when it changes the next action. If a command is interrupted, inspect the original job and outputs before continuing. Never repeat an uncertain side effect or override a stop or denial.
 
 ## Stop
 
