@@ -40,13 +40,14 @@ const taskFields = {
   },
   networkAccess: {
     type: "boolean",
-    description: "Set true with explicit sandbox=read-only for online research, paper or API verification via HTTP. Repeat on resume. Local audits stay offline.",
+    description:
+      "Set true with sandbox=read-only (or on an existing read-only-locked Codex dragon) for online research, paper or API verification via HTTP. Local audits stay offline.",
   },
   sandbox: {
     type: "string",
     enum: ["read-only", "workspace-write", "full-access"],
     description:
-      "Overrides CRD_DEFAULT_SANDBOX and host defaults for this turn only. Use read-only explicitly for audits.",
+      "Overrides CRD_DEFAULT_SANDBOX and host defaults. Codex dragons created with sandbox=read-only stay sticky-locked to read-only across resumes and fresh=true unless explicitly re-provisioned with fresh=true and a write sandbox.",
   },
   model: {
     type: "string",
@@ -55,9 +56,9 @@ const taskFields = {
   },
   reasoningEffort: {
     type: "string",
-    enum: ["minimal", "low", "medium", "high", "xhigh", "ultra"],
+    enum: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
     description:
-      "Optional reasoning effort override for this turn (e.g. 'high' for hard design/audits, 'medium' for routine coding).",
+      "Optional reasoning effort override for this turn (e.g. 'high'/'xhigh' for routine coding, 'max' for hard design/audits, 'persistent' for >1h tasks).",
   },
   worktree: {
     type: "boolean",
@@ -70,7 +71,7 @@ const TOOLS: Tool[] = [
   {
     name: "dragon_run",
     description:
-      "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
+      "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Codex dragons started with sandbox=read-only stay sticky-locked to read-only across resumes and fresh=true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -209,8 +210,6 @@ function parseTasks(args: Record<string, unknown>): DragonRunInput[] {
       if (typeof item[key] !== field.type || ("enum" in field && !field.enum.includes(item[key])))
         throw new Error("Invalid " + key + " for " + name);
     }
-    if (item.networkAccess !== undefined && item.sandbox !== "read-only")
-      throw new Error("networkAccess requires explicit sandbox=read-only");
     return {
       name, engine: item.engine, prompt: item.prompt, cwd: item.cwd ?? args.cwd,
       fresh: item.fresh, resumeThreadId: item.resumeThreadId,

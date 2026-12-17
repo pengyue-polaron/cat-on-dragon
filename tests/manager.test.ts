@@ -4,8 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DragonManager, formatRunReport } from "../src/manager.ts";
-import { loadDragon, resolveScope } from "../src/registry.ts";
+import {
+  CONTEXT_HYGIENE_TOKENS,
+  DragonManager,
+  formatRunReport,
+  getContextHygieneHint,
+} from "../src/manager.ts";
+import { loadDragon, loadRun, resolveScope, saveRun } from "../src/registry.ts";
 
 const WORKER_CJS = path.resolve(import.meta.dirname, "../dist/worker.cjs");
 
@@ -261,6 +266,171 @@ test("full lifecycle: host full-access inheritance, resume, fresh+history, file 
       cleanupWorktree: true,
     });
     assert.equal(fs.existsSync(wtPath), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("sticky read-only lock, reasoning efforts, and context hygiene warnings", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "crd-test-lock-"));
+  const repoDir = path.join(root, "repo");
+  const stateDir = path.join(root, "state");
+  const codexHome = path.join(root, "codex-home");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(codexHome, { recursive: true });
+
+  const fakeCodex = createFakeCodex(root);
+
+  const manager = new DragonManager({
+    config: {
+      codexBin: fakeCodex,
+      codexPrefixArgs: [],
+      stateDir,
+      codexHome,
+      hostPermission: { fullAccess: true, matchedArg: "--dangerously-skip-permissions" },
+    },
+    workerEntryPath: WORKER_CJS,
+    env: { ...process.env, CRD_STATE_DIR: stateDir, CODEX_HOME: codexHome },
+  });
+
+  try {
+    // 1. Creating a read-only dragon sticky-locks it across resume and fresh=true
+    const r1 = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      sandbox: "read-only",
+      reasoningEffort: "max",
+      prompt: "initial audit",
+    });
+    assert.equal(r1.dragon.lockedReadOnly, true);
+    assert.equal(r1.run.sandbox, "read-only");
+    assert.equal(r1.run.reasoningEffort, "max");
+    assert.match(r1.text, /locked/);
+    await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
+
+    // Resuming without sandbox preserves locked read-only (no silent escalation to full-access)
+    const r2 = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      prompt: "follow-up audit",
+    });
+    assert.equal(r2.run.sandbox, "read-only");
+    assert.equal(r2.run.sandboxSource, "locked-read-only");
+    const w2 = await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
+    assert.match(w2.text, /fullAccess=false \| approvalNever=true/);
+
+    // Allowing networkAccess=true on an existing locked read-only dragon without repeating sandbox
+    const rNet = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      networkAccess: true,
+      prompt: "verify public docs",
+    });
+    assert.equal(rNet.run.sandbox, "read-only");
+    assert.equal(rNet.run.networkAccess, true);
+    const wNet = await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
+    assert.match(wNet.text, /online=true/);
+
+    // Rejecting in-place escalation to write access without fresh=true
+    assert.throws(
+      () =>
+        manager.dragonRun({
+          name: "inspect-gate",
+          cwd: repoDir,
+          sandbox: "full-access",
+          prompt: "try escalate",
+        }),
+      /locked to read-only/
+    );
+
+    // fresh=true without explicit sandbox still preserves read-only lock
+    const rFreshLocked = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      fresh: true,
+      reasoningEffort: "persistent",
+      prompt: "fresh locked audit",
+    });
+    assert.equal(rFreshLocked.run.sandbox, "read-only");
+    assert.equal(rFreshLocked.run.sandboxSource, "locked-read-only");
+    assert.equal(rFreshLocked.dragon.lockedReadOnly, true);
+    assert.equal(rFreshLocked.run.reasoningEffort, "persistent");
+    await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
+
+    // Check status displays (locked) and context hygiene warnings at >= 160k or compactions >= 1
+    const runRec = loadRun(stateDir, rFreshLocked.run.runId)!;
+    runRec.contextTokens = CONTEXT_HYGIENE_TOKENS;
+    runRec.compactions = 1;
+    saveRun(stateDir, runRec);
+
+    const hint = getContextHygieneHint(runRec);
+    assert.ok(hint);
+    assert.match(hint!, /160k/);
+    assert.match(hint!, /compactions=1/);
+
+    const report = formatRunReport(rFreshLocked.dragon, runRec);
+    assert.match(report, /⚠️ context hygiene/);
+
+    const detail = manager.dragonStatus({ name: "inspect-gate", cwd: repoDir }).text;
+    assert.match(detail, /locked/);
+    assert.match(detail, /Hygiene.*⚠️/);
+
+    const table = manager.dragonStatus({ cwd: repoDir }).text;
+    assert.match(table, /read-only \(locked\)/);
+    assert.match(table, /⚠️/);
+
+    // Option-shaped session ID rejected
+    assert.throws(
+      () =>
+        manager.dragonRun({
+          name: "bad-tid",
+          cwd: repoDir,
+          resumeThreadId: "--help",
+          prompt: "bad",
+        }),
+      /Invalid session ID/
+    );
+
+    // Concurrent or write-escalating adoption of a locked thread under a different name is rejected
+    const lockedTid = loadDragon(stateDir, resolveScope(repoDir).scopeKey, "inspect-gate")!.threadId!;
+    assert.throws(
+      () =>
+        manager.dragonRun({
+          name: "bypass-lock",
+          cwd: repoDir,
+          resumeThreadId: lockedTid,
+          sandbox: "full-access",
+          prompt: "try bypass",
+        }),
+      /locked to read-only/
+    );
+
+    // Legacy pre-lock read-only dragon (lockedReadOnly undefined) remains protected on upgrade
+    const legacyRec = loadDragon(stateDir, resolveScope(repoDir).scopeKey, "inspect-gate")!;
+    delete legacyRec.lockedReadOnly;
+    const legacyPath = path.join(stateDir, "dragons", resolveScope(repoDir).scopeKey, "inspect-gate.json");
+    fs.writeFileSync(legacyPath, JSON.stringify(legacyRec, null, 2));
+    const rLegacy = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      prompt: "resume legacy read-only",
+    });
+    assert.equal(rLegacy.run.sandbox, "read-only");
+    assert.equal(rLegacy.run.sandboxSource, "locked-read-only");
+    assert.equal(rLegacy.dragon.lockedReadOnly, true);
+    await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
+
+    // Explicit fresh=true + write sandbox intentionally unlocks
+    const rUnlock = manager.dragonRun({
+      name: "inspect-gate",
+      cwd: repoDir,
+      fresh: true,
+      sandbox: "workspace-write",
+      prompt: "explicitly re-provisioned",
+    });
+    assert.equal(rUnlock.run.sandbox, "workspace-write");
+    assert.equal(rUnlock.dragon.lockedReadOnly, undefined);
+    await manager.dragonWait({ names: ["inspect-gate"], cwd: repoDir, timeoutSeconds: 15 });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

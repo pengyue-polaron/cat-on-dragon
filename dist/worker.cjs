@@ -412,7 +412,7 @@ async function main() {
   let lastSaveAt = Date.now();
   const child = (0, import_node_child_process.spawn)(bin, args, {
     cwd: spec.cwd,
-    env: { ...process.env, PWD: spec.cwd },
+    env: openCode ? { ...process.env, PWD: spec.cwd } : { ...process.env, PWD: spec.cwd, CODEX_HOME: spec.codexHome },
     stdio: ["pipe", "pipe", "pipe"]
   });
   if (!openCode) run.codexPid = child.pid;
@@ -458,6 +458,9 @@ async function main() {
     }
     if (delta.agentMessage) {
       run.lastAgentMessage = openCode ? (run.lastAgentMessage ?? "") + delta.agentMessage : delta.agentMessage;
+      if (!openCode) {
+        forceSave = true;
+      }
     }
     if (delta.contextTokens !== void 0) {
       run.contextTokens = delta.contextTokens;

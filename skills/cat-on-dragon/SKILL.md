@@ -23,10 +23,23 @@ Default to Codex for other tasks. Use a different name or an intentional `fresh:
 
 For independent work, use one call with `tasks: [{name, prompt, ...}, ...]` for one combined notification. Each task needs a unique name and its own options. You can share a top-level `cwd`. Use separate calls only for independent notifications.
 
-- Codex only: Set `sandbox: "read-only"` explicitly on every read-only turn, including resumes. Each call resolves permissions independently, in order from explicit setting to `CRD_DEFAULT_SANDBOX` to the host default. Check the reported permission.
-- Codex only: For literature reviews, current documentation or other external verification, also set `networkAccess: true` each turn. Check for `read-only+network`, use public HTTP APIs via curl even without a search tool, and request source links. Keep private material local. If blocked, report incomplete verification and resume the same Dragon with the correct permissions; never grant write access to fix networking.
-- Codex only: Omit `reasoningEffort` for the configured default. Override with `medium`, `high` or `xhigh` as needed.
+- Codex only: **Sticky read-only lock** — creating or resetting a Codex Dragon with `sandbox: "read-only"` locks it to `read-only` across resumes and `fresh: true`. In-place escalation to write access is rejected; re-provisioning requires `fresh: true` plus an explicit write sandbox (or a new Dragon name). Still pass `sandbox: "read-only"` explicitly for clarity and check the reported permission.
+- Codex only: For literature reviews, current documentation or other external verification, pass `networkAccess: true` with `sandbox: "read-only"` (or on an existing read-only-locked Dragon). Check for `read-only+network`, use public HTTP APIs via curl even without a search tool, and request source links. Keep private material local. If blocked, report incomplete verification and resume the same Dragon with the correct permissions; never grant write access to fix networking.
+- Codex only: Omit `reasoningEffort` for the configured default. Override with `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` (>1h multi-stage runs) as needed.
+- **Context hygiene (`⚠️`)**: `dragon_run`, `dragon_wait`, and `dragon_status` emit a `⚠️` hygiene warning once a Dragon reaches `>= 160k` tokens or `compactions >= 1`. Start the next stage with `fresh: true` and a concise handoff to avoid context rot.
 - Use `worktree: true` on a new Dragon for an isolated Git checkout.
+
+## Optional parallel role prefixes
+
+When running multi-Dragon workflows (for example via `dragon_run(tasks: [...])`), optional naming prefixes keep `dragon_status()` legible—note these are **naming conventions only** (always pass the matching `sandbox`, `networkAccess`, or `worktree` flags explicitly):
+
+| Prefix | Required Explicit Flags | Ownership |
+|---|---|---|
+| `exec-*` | default (write) | Mainline implementation, builds, and local verification. |
+| `inspect-*` | `sandbox: "read-only"` (offline, sticky-locked) | Independent red-team audit; reports evidence-backed findings without editing files. |
+| `scout-*` | `sandbox: "read-only", networkAccess: true` | Public docs, literature, and API verification with source URLs. |
+| `bench-*` | `worktree: true` (or disjoint dir) | Isolated tests, eval harnesses, or prep off the critical path. |
+| `submit-*` / `ops-*` | default (scoped to ops/scripts) | Optional single-owner external job submission, scheduling, or deploy specialist that reads local runbooks and runs deterministic preflight checks before submitting, never modifying application source code. |
 
 ## Wait and recover
 

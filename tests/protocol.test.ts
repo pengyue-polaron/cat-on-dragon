@@ -282,3 +282,50 @@ test("OpenCode rejects unsupported options and never retries provider errors", a
   assert.match(reply, /provider unavailable/);
   assert.deepEqual(calls(), [JSON.stringify(task.prompt)]);
 });
+
+test("sticky read-only lock holds across batch runs and clears cleanly on fresh opencode switch", async t => {
+  const { connect } = await fixture(t);
+  const { call } = await connect();
+
+  const first = await call("dragon_run", {
+    tasks: [
+      { name: "inspect-1", prompt: "audit-1", sandbox: "read-only", reasoningEffort: "max" },
+      { name: "exec-1", prompt: "build-1", reasoningEffort: "persistent" },
+    ],
+  });
+  assert.match(first, /inspect-1 \| COMPLETED/);
+  assert.match(first, /exec-1 \| COMPLETED/);
+  assert.match(await call("dragon_status", { name: "inspect-1" }), /locked/);
+
+  // Locked read-only dragon accepts networkAccess=true without repeating sandbox, both standalone and in a batch
+  const netResume = await call("dragon_run", {
+    tasks: [
+      { name: "inspect-1", prompt: "audit-online", networkAccess: true },
+      { name: "exec-1", prompt: "build-2" },
+    ],
+  });
+  assert.match(netResume, /inspect-1 \| COMPLETED/);
+  assert.match(netResume, /read-only\+network/);
+  assert.match(netResume, /exec-1 \| COMPLETED/);
+
+  // In-place escalation rejected
+  const escalated = await call("dragon_run", {
+    name: "inspect-1",
+    prompt: "escalate",
+    sandbox: "full-access",
+  });
+  assert.match(escalated, /locked to read-only/);
+
+  // Explicit fresh switch to opencode clears read-only lock cleanly
+  const switched = await call("dragon_run", {
+    name: "inspect-1",
+    engine: "opencode",
+    fresh: true,
+    prompt: "deepseek-review",
+  });
+  assert.match(switched, /inspect-1 \| COMPLETED/);
+  assert.match(switched, /reply-deepseek-review/);
+  const switchedStatus = await call("dragon_status", { name: "inspect-1" });
+  assert.match(switchedStatus, /sandbox=opencode \(native\)/);
+  assert.doesNotMatch(switchedStatus, /locked/);
+});

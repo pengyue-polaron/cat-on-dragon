@@ -151,7 +151,9 @@ async function main(): Promise<void> {
 
   const child = spawn(bin, args, {
     cwd: spec.cwd,
-    env: { ...process.env, PWD: spec.cwd },
+    env: openCode
+      ? { ...process.env, PWD: spec.cwd }
+      : { ...process.env, PWD: spec.cwd, CODEX_HOME: spec.codexHome },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -205,6 +207,9 @@ async function main(): Promise<void> {
     }
     if (delta.agentMessage) {
       run.lastAgentMessage = openCode ? (run.lastAgentMessage ?? "") + delta.agentMessage : delta.agentMessage;
+      if (!openCode) {
+        forceSave = true;
+      }
     }
     if (delta.contextTokens !== undefined) {
       run.contextTokens = delta.contextTokens;

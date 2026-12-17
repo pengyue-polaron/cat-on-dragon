@@ -2,7 +2,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { loadRuntimeConfig, resolveSandbox, type RuntimeConfig } from "./config.ts";
+import {
+  loadRuntimeConfig,
+  normalizeSandbox,
+  resolveSandbox,
+  type RuntimeConfig,
+} from "./config.ts";
 import {
   createDragonWorktree,
   removeDragonWorktree,
@@ -29,6 +34,7 @@ import type {
   ReasoningEffort,
   RunRecord,
   SandboxMode,
+  SandboxSource,
   WorkerSpec,
 } from "./types.ts";
 
@@ -97,6 +103,20 @@ function computeIdleSeconds(run: RunRecord): number {
   return Math.max(0, Math.round((Date.now() - new Date(ref).getTime()) / 1000));
 }
 
+export const CONTEXT_HYGIENE_TOKENS = 160_000;
+
+export function getContextHygieneHint(run: RunRecord): string | null {
+  const reasons: string[] = [];
+  if ((run.contextTokens ?? 0) >= CONTEXT_HYGIENE_TOKENS) {
+    reasons.push(`context=${formatTokens(run.contextTokens)} >= 160k`);
+  }
+  if (run.compactions >= 1) {
+    reasons.push(`compactions=${run.compactions}`);
+  }
+  if (reasons.length === 0) return null;
+  return `context hygiene (${reasons.join(", ")}): consider fresh=true on next turn`;
+}
+
 type Target = { name: string; runId: string };
 
 // New workers wake the request on exit. Only a reconnected server needs
@@ -129,6 +149,11 @@ export function formatRunReport(
   const lines = [
     `${dragon.name} | ${run.status.toUpperCase()} | ${elapsed} | ${run.sessionMode} · ${run.engine ?? "codex"} ${run.model ?? "default"} · ${run.sandbox}${run.networkAccess ? "+network" : ""} | context=${formatTokens(run.contextTokens)} | compactions=${run.compactions}`,
   ];
+
+  const hygieneHint = getContextHygieneHint(run);
+  if (hygieneHint) {
+    lines.push(`⚠️ ${hygieneHint}`);
+  }
 
   if (run.status === "failed" || run.error) {
     lines.push(run.error || `Process exited with code ${run.exitCode ?? "unknown"}.`);
@@ -179,6 +204,23 @@ export class DragonManager {
       cachedInputTokens: live.cachedInputTokens ?? run.cachedInputTokens,
       outputTokens: live.outputTokens ?? run.outputTokens,
     };
+  }
+
+  private isDragonLockedReadOnly(dragon: DragonRecord | null): boolean {
+    if (!dragon) return false;
+    if (dragon.lockedReadOnly === true) return true;
+    if (dragon.lockedReadOnly === false) return false;
+    // Upgrade migration: preserve explicit read-only protection for pre-lock records
+    if ((dragon.engine ?? "codex") !== "codex" || dragon.lastSandbox !== "read-only") {
+      return false;
+    }
+    if (!dragon.lastRunId) return false;
+    const lastRun = loadRun(this.config.stateDir, dragon.lastRunId);
+    return Boolean(
+      lastRun &&
+        lastRun.sandbox === "read-only" &&
+        (lastRun.sandboxSource === "explicit" || lastRun.sandboxSource === "locked-read-only")
+    );
   }
 
   private resolveTargetDragon(
@@ -255,19 +297,86 @@ export class DragonManager {
         input.reasoningEffort || input.extraArgs || (input.model && input.model !== DEEPSEEK_MODEL))) {
       throw new Error("OpenCode uses native permissions and pinned DeepSeek. Omit Codex options.");
     }
-    if (input.resumeThreadId && isOpenCode !== /^ses_[a-zA-Z0-9_-]+$/.test(input.resumeThreadId.trim())) {
-      throw new Error("Session ID does not match engine");
+    if (input.resumeThreadId) {
+      const trimmedTid = input.resumeThreadId.trim();
+      if (!trimmedTid || trimmedTid.startsWith("-") || /\s/.test(trimmedTid)) {
+        throw new Error("Invalid session ID");
+      }
+      if (isOpenCode !== /^ses_[a-zA-Z0-9_-]+$/.test(trimmedTid)) {
+        throw new Error("Session ID does not match engine");
+      }
     }
     const model = isOpenCode ? DEEPSEEK_MODEL : input.model;
-    if (input.networkAccess !== undefined && input.sandbox !== "read-only") {
+    const explicitSandbox = isOpenCode ? undefined : normalizeSandbox(input.sandbox);
+    if (!isOpenCode && input.sandbox !== undefined && !explicitSandbox) {
+      throw new Error(
+        `Invalid sandbox "${input.sandbox}". Expected "read-only", "workspace-write", or "full-access".`
+      );
+    }
+
+    const isLockedReadOnly = !isOpenCode && this.isDragonLockedReadOnly(dragon);
+    if (
+      isLockedReadOnly &&
+      !input.fresh &&
+      explicitSandbox &&
+      explicitSandbox !== "read-only"
+    ) {
+      throw new Error(
+        `Dragon "${name}" is locked to read-only. Create a new write-enabled dragon or pass fresh=true with an explicit sandbox to re-provision.`
+      );
+    }
+
+    let sandbox: SandboxMode | "opencode";
+    let sandboxSource: SandboxSource | "native";
+    if (isOpenCode) {
+      sandbox = "opencode";
+      sandboxSource = "native";
+    } else if (isLockedReadOnly && !explicitSandbox) {
+      sandbox = "read-only";
+      sandboxSource = "locked-read-only";
+    } else {
+      const resolved = resolveSandbox(
+        explicitSandbox,
+        this.env,
+        this.config.hostPermission
+      );
+      sandbox = resolved.sandbox;
+      sandboxSource = resolved.source;
+    }
+
+    if (
+      input.networkAccess !== undefined &&
+      !(
+        explicitSandbox === "read-only" ||
+        (isLockedReadOnly && sandbox === "read-only")
+      )
+    ) {
       throw new Error("networkAccess requires explicit sandbox=read-only");
     }
-    const { sandbox, source: sandboxSource } = isOpenCode
-      ? { sandbox: "opencode", source: "native" } as const
-      : resolveSandbox(input.sandbox, this.env, this.config.hostPermission);
 
     let sessionMode: RunRecord["sessionMode"] = "new";
     let resumeThreadId: string | undefined = input.resumeThreadId?.trim() || undefined;
+    const effectiveThreadId = resumeThreadId || (!input.fresh ? dragon?.threadId : undefined);
+    if (effectiveThreadId) {
+      for (const other of listDragons(this.config.stateDir)) {
+        if (other.scopeKey === scopeKey && other.name === name) continue;
+        if ((other.engine ?? "codex") !== engine) continue;
+        if (other.threadId !== effectiveThreadId) continue;
+        if (other.activeRunId) {
+          const otherRun = loadRun(this.config.stateDir, other.activeRunId);
+          if (otherRun && !isTerminalStatus(reconcileRun(this.config.stateDir, otherRun).status)) {
+            throw new Error(
+              `Thread "${effectiveThreadId}" is already active under dragon "${other.name}". Wait for or stop it before resuming.`
+            );
+          }
+        }
+        if (!isOpenCode && this.isDragonLockedReadOnly(other) && sandbox !== "read-only") {
+          throw new Error(
+            `Thread "${effectiveThreadId}" is locked to read-only under dragon "${other.name}". Resume it with sandbox="read-only" or start a fresh thread.`
+          );
+        }
+      }
+    }
 
     if (!dragon) {
       let effectiveCwd = baseCwd;
@@ -291,6 +400,7 @@ export class DragonManager {
         threadId: resumeThreadId,
         history: [],
         lastSandbox: sandbox,
+        lockedReadOnly: !isOpenCode && explicitSandbox === "read-only" ? true : undefined,
         lastReasoningEffort: input.reasoningEffort,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -314,6 +424,9 @@ export class DragonManager {
         dragon.cwd = baseCwd;
       }
       dragon.lastSandbox = sandbox;
+      if (!isOpenCode && (explicitSandbox === "read-only" || isLockedReadOnly)) {
+        dragon.lockedReadOnly = true;
+      }
       if (input.reasoningEffort !== undefined) {
         dragon.lastReasoningEffort = input.reasoningEffort;
       }
@@ -337,6 +450,13 @@ export class DragonManager {
         dragon.cwd = baseCwd;
       }
       dragon.lastSandbox = sandbox;
+      if (isOpenCode) {
+        dragon.lockedReadOnly = undefined;
+      } else if (explicitSandbox === "read-only" || (isLockedReadOnly && !explicitSandbox)) {
+        dragon.lockedReadOnly = true;
+      } else if (explicitSandbox) {
+        dragon.lockedReadOnly = undefined;
+      }
       if (input.reasoningEffort !== undefined) {
         dragon.lastReasoningEffort = input.reasoningEffort;
       }
@@ -351,6 +471,9 @@ export class DragonManager {
         sessionMode = "new";
       }
       dragon.lastSandbox = sandbox;
+      if (!isOpenCode && (explicitSandbox === "read-only" || isLockedReadOnly)) {
+        dragon.lockedReadOnly = true;
+      }
       if (input.reasoningEffort !== undefined) {
         dragon.lastReasoningEffort = input.reasoningEffort;
       }
@@ -458,7 +581,7 @@ export class DragonManager {
     saveRun(this.config.stateDir, run);
 
     const summaryLines = [
-      `${name} started (${sessionMode}, ${sandbox}${run.networkAccess ? "+network" : ""}) in ${dragon.cwd}`,
+      `${name} started (${sessionMode}, ${sandbox}${run.networkAccess ? "+network" : ""}${dragon.lockedReadOnly ? ", locked" : ""}) in ${dragon.cwd}`,
       ...(peerNotes.length
         ? [
             `- **note**: other active dragon(s) sharing this cwd: ${peerNotes.join(", ")} (non-blocking)`,
@@ -607,11 +730,15 @@ export class DragonManager {
       if (reconciled) {
         const idle = computeIdleSeconds(reconciled);
         lines.push(
-          `- **Latest run**: \`${reconciled.runId}\` | status=${reconciled.status} | sandbox=${reconciled.sandbox}${reconciled.networkAccess ? "+network" : ""} (${reconciled.sandboxSource}) | steps=${reconciled.stepCount} | idle=${idle}s | lastEvent=${reconciled.lastEvent || "—"}`
+          `- **Latest run**: \`${reconciled.runId}\` | status=${reconciled.status} | sandbox=${reconciled.sandbox}${reconciled.networkAccess ? "+network" : ""} (${reconciled.sandboxSource}${dragon.lockedReadOnly ? ", locked" : ""}) | steps=${reconciled.stepCount} | idle=${idle}s | lastEvent=${reconciled.lastEvent || "—"}`
         );
         lines.push(
           `- **Context**: tokens=${formatTokens(reconciled.contextTokens)} | cached=${formatTokens(reconciled.cachedInputTokens)} | out=${formatTokens(reconciled.outputTokens)} | compactions=${reconciled.compactions}`
         );
+        const hygieneHint = getContextHygieneHint(reconciled);
+        if (hygieneHint) {
+          lines.push(`- **Hygiene**: ⚠️ ${hygieneHint}`);
+        }
         lines.push(`- **Logs**: \`${reconciled.eventsPath}\``);
         if (reconciled.error) lines.push(`- **Error**: ${reconciled.error}`);
 
@@ -622,6 +749,18 @@ export class DragonManager {
               ? `${reconciled.lastAgentMessage.slice(0, cap)}\n... [truncated]`
               : reconciled.lastAgentMessage;
           lines.push("", "### Last Reply", body);
+        } else if (
+          !isTerminalStatus(reconciled.status) &&
+          reconciled.lastAgentMessage
+        ) {
+          const preview = reconciled.lastAgentMessage
+            .replace(/\s+/g, " ")
+            .trim();
+          if (preview) {
+            lines.push(
+              `- **Last note**: ${preview.length > 200 ? `${preview.slice(0, 200)}...` : preview}`
+            );
+          }
         }
       }
 
@@ -655,12 +794,14 @@ export class DragonManager {
           ? rec.status
           : `${rec.status} (idle ${computeIdleSeconds(rec)}s)`
         : "idle";
+      const hygieneFlag = rec && getContextHygieneHint(rec) ? " ⚠️" : "";
       const ctxStr = rec
-        ? `${formatTokens(rec.contextTokens)}${rec.compactions > 0 ? ` / c${rec.compactions}` : ""}`
+        ? `${formatTokens(rec.contextTokens)}${rec.compactions > 0 ? ` / c${rec.compactions}` : ""}${hygieneFlag}`
         : "—";
+      const sandboxStr = `${d.lastSandbox}${rec?.networkAccess ? "+network" : ""}${d.lockedReadOnly ? " (locked)" : ""}`;
       const threadStr = d.threadId ? `\`${d.threadId.slice(0, 8)}...\`` : "—";
       rows.push(
-        `| **${d.name}** | ${statusStr} | ${rec?.stepCount ?? 0} | ${ctxStr} | ${d.lastSandbox}${rec?.networkAccess ? "+network" : ""} | ${threadStr} |`
+        `| **${d.name}** | ${statusStr} | ${rec?.stepCount ?? 0} | ${ctxStr} | ${sandboxStr} | ${threadStr} |`
       );
     }
 

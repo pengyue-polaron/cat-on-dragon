@@ -2,7 +2,12 @@ export type Engine = "codex" | "opencode";
 
 export type SandboxMode = "read-only" | "workspace-write" | "full-access";
 
-export type SandboxSource = "explicit" | "env" | "host-inherited" | "default";
+export type SandboxSource =
+  | "explicit"
+  | "locked-read-only"
+  | "env"
+  | "host-inherited"
+  | "default";
 
 export type ReasoningEffort =
   | "minimal"
@@ -10,7 +15,9 @@ export type ReasoningEffort =
   | "medium"
   | "high"
   | "xhigh"
-  | "ultra";
+  | "max"
+  | "ultra"
+  | "persistent";
 
 export type RunStatus =
   | "starting"
@@ -40,6 +47,7 @@ export interface DragonRecord {
   activeRunId?: string;
   lastRunId?: string;
   lastSandbox: SandboxMode | "opencode";
+  lockedReadOnly?: boolean;
   lastModel?: string;
   lastReasoningEffort?: ReasoningEffort;
   createdAt: string;

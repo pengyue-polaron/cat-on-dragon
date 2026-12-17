@@ -25,9 +25,9 @@ Most multi-agent plugins either wrap Codex as a stateless one-shot tool (losing 
 
 1. **One conversational partner**: you only talk to Antigravity; both engines stay behind a tiny 4-verb control plane.
 2. **Named, persistent Dragons**: each Dragon remembers its Codex thread or OpenCode session ID across turns—and Antigravity decides freely when to `resume`, start `fresh` (keeping old `threadId`s in history), adopt an existing external thread (`resumeThreadId`), or spin up a read-only Dragon for review.
-3. **Compact replies**: `dragon_run` returns status, duration, context size, compactions and the reply. Use `dragon_status` for diagnostics. Verify changes directly in the workspace.
-4. **Codex per-turn permissions**: explicit `sandbox` takes precedence over `CRD_DEFAULT_SANDBOX`, then host defaults apply. Set `sandbox: "read-only"` on each audit turn, including resumes.
-   For public web/API verification add `networkAccess: true` alongside explicit `sandbox: "read-only"` on each turn (requires Codex named permissions). Look for `read-only+network`. This enables outbound requests, not a search tool. Do not send private data.
+3. **Compact replies & context hygiene**: `dragon_run` returns status, duration, context size, compactions and the reply, emitting a `⚠️` hygiene warning once a Dragon reaches `>= 160k` tokens or `compactions >= 1` so you know when to pass `fresh: true`. Use `dragon_status` for diagnostics (including live `Last note` previews while running). Verify changes directly in the workspace.
+4. **Sticky read-only lock & per-turn Codex permissions**: explicit `sandbox` takes precedence over `CRD_DEFAULT_SANDBOX`, then host defaults apply. Codex Dragons created or reset with `sandbox: "read-only"` stay **sticky-locked** to `read-only` across resumes and `fresh: true`—preventing accidental privilege escalation unless explicitly re-provisioned with `fresh: true` and a write sandbox.
+   For public web/API verification add `networkAccess: true` alongside `sandbox: "read-only"` (or on an existing read-only-locked Dragon; requires Codex named permissions). Look for `read-only+network`. This enables outbound requests, not a search tool. Do not send private data.
 
 The plugin bundles [collaboration principles](rules/AGENTS.md) and a [tool guide](skills/cat-on-dragon/SKILL.md). Maintain both here. No separate user rule is required.
 5. **Detached durability & native scheduling**: Dragons run in detached worker processes that survive MCP reconnects. After a disconnect, recover an existing run with `dragon_wait`. Workers survive a timeout or dropped connection. The pending MCP request itself ends on disconnect.
@@ -73,6 +73,8 @@ Antigravity runs `dragon_run` as a background tool. Use a single `name` and `pro
 ```
 
 The plugin starts both workers and collects results in request order. Each entry reports its own outcome. A batch waits for all entries, including slower ones. Use separate calls when an early result needs immediate attention.
+
+Optional role prefixes (`exec-*`, `inspect-*`, `scout-*`, `bench-*`, and read-first `submit-*`/`ops-*` for isolated external job submission or deploys) pair cleanly with `tasks` batching while keeping `dragon_status` easy to scan (see [the tool guide](skills/cat-on-dragon/SKILL.md)).
 
 The plugin waits up to 24 hours per call. The host may end a request sooner. If the original wait is gone, call `dragon_wait` on the same names and workspace. Use `dragon_stop` to stop actual work. After upgrading, reload the plugin in Antigravity or open a fresh session so the background setting takes effect.
 
