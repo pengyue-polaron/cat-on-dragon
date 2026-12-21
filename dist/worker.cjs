@@ -539,6 +539,9 @@ async function main() {
       if (!errMsg) {
         const cleanErr = stderrTail.trim();
         errMsg = cleanErr ? `${openCode ? "OpenCode" : "Codex"} exited with code ${code ?? signal}: ${cleanErr.slice(-500)}` : `${openCode ? "OpenCode" : "Codex"} exited with code ${code ?? signal}`;
+        if (!openCode && spec.resumeThreadId && /no rollout found for thread id/i.test(cleanErr)) {
+          errMsg += ` (thread ${spec.resumeThreadId} not found under CODEX_HOME=${spec.codexHome}; if Codex profile switched, re-run with fresh: true)`;
+        }
       }
     }
     finalizeRun(spec, run, status, code, errMsg);

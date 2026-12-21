@@ -26,7 +26,7 @@ const taskFields = {
   cwd: {
     type: "string",
     description:
-      "Working directory path. Defaults to current workspace directory.",
+      "Absolute path to your active project workspace directory. Always pass explicitly (omitting fails when the MCP server runs from its plugin directory).",
   },
   fresh: {
     type: "boolean",
@@ -70,7 +70,7 @@ const TOOLS: Tool[] = [
   {
     name: "dragon_run",
     description:
-      "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
+      "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Always pass explicit cwd for your project workspace. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
     inputSchema: {
       type: "object",
       properties: {

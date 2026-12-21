@@ -6,6 +6,8 @@ TARGET_DIR="${HOME}/.gemini/config/plugins/cat-on-dragon"
 NODE_BIN="$(command -v node)"
 CODEX_BIN=""
 
+NO_BUILD=0
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target)
@@ -20,8 +22,12 @@ while [[ $# -gt 0 ]]; do
       CODEX_BIN="$2"
       shift 2
       ;;
+    --no-build)
+      NO_BUILD=1
+      shift
+      ;;
     -h|--help)
-      echo "Usage: ./scripts/install.sh [--target <plugin-dir>] [--node <node-bin>] [--codex-bin <codex-bin>]"
+      echo "Usage: ./scripts/install.sh [--target <plugin-dir>] [--node <node-bin>] [--codex-bin <codex-bin>] [--no-build]"
       exit 0
       ;;
     *)
@@ -31,7 +37,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ ! -f "${REPO_DIR}/dist/server.cjs" || ! -f "${REPO_DIR}/dist/worker.cjs" ]]; then
+if [[ "${NO_BUILD}" -eq 0 && -f "${REPO_DIR}/package.json" && -d "${REPO_DIR}/node_modules" ]]; then
+  echo "Building cat-on-dragon bundles..."
+  (cd "${REPO_DIR}" && npm run build)
+elif [[ ! -f "${REPO_DIR}/dist/server.cjs" || ! -f "${REPO_DIR}/dist/worker.cjs" ]]; then
   echo "Building cat-on-dragon bundles..."
   (cd "${REPO_DIR}" && npm run build)
 fi

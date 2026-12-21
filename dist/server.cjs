@@ -17493,15 +17493,55 @@ function formatRunReport(dragon, run, maxOutputChars = 12e3) {
   }
   return lines.join("\n");
 }
+function realpathSafe(targetPath) {
+  const resolved = import_node_path5.default.resolve(targetPath);
+  try {
+    return import_node_fs5.default.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
 var DragonManager = class {
   workers = /* @__PURE__ */ new Map();
   config;
   workerEntryPath;
+  pluginRoot;
   env;
   constructor(options) {
     this.env = options?.env ?? process.env;
     this.config = options?.config ?? loadRuntimeConfig(this.env);
     this.workerEntryPath = options?.workerEntryPath ?? import_node_path5.default.join(__dirname, "worker.cjs");
+    this.pluginRoot = realpathSafe(
+      options?.pluginRoot ?? import_node_path5.default.resolve(import_node_path5.default.dirname(this.workerEntryPath), "..")
+    );
+  }
+  isPluginRoot(dir) {
+    return realpathSafe(dir) === this.pluginRoot;
+  }
+  isInstalledRuntimeDir(dir) {
+    const isInstalledRuntime = import_node_fs5.default.existsSync(import_node_path5.default.join(this.pluginRoot, "plugin.json")) && !import_node_fs5.default.existsSync(import_node_path5.default.join(this.pluginRoot, ".git"));
+    if (!isInstalledRuntime) return false;
+    const target = realpathSafe(dir);
+    return target === this.pluginRoot || target.startsWith(this.pluginRoot + import_node_path5.default.sep);
+  }
+  resolveRunCwd(inputCwd, name) {
+    const trimmed = inputCwd?.trim();
+    if (trimmed) {
+      const resolved = import_node_path5.default.resolve(trimmed);
+      if (this.isInstalledRuntimeDir(resolved)) {
+        throw new Error(
+          `Refusing to run dragon "${name}" inside the cat-on-dragon plugin runtime directory (${this.pluginRoot}). Pass your active project workspace path as cwd.`
+        );
+      }
+      return resolved;
+    }
+    const fallback = import_node_path5.default.resolve(process.cwd());
+    if (this.isPluginRoot(fallback) || this.isInstalledRuntimeDir(fallback)) {
+      throw new Error(
+        `cwd is required for dragon "${name}": the MCP server started in its plugin directory (${this.pluginRoot}), not your active workspace. Pass explicit cwd (absolute path to your workspace).`
+      );
+    }
+    return fallback;
   }
   enrichLiveMetrics(run) {
     if (run.engine === "opencode" || isTerminalStatus(run.status) || !run.threadId) {
@@ -17519,21 +17559,29 @@ var DragonManager = class {
   }
   resolveTargetDragon(name, cwd) {
     const cleanName = validateDragonName(name);
-    const baseCwd = import_node_path5.default.resolve(cwd || process.cwd());
+    const trimmedCwd = cwd?.trim();
+    const baseCwd = import_node_path5.default.resolve(trimmedCwd || process.cwd());
     const { scopeKey, scopeCwd } = resolveScope(baseCwd);
-    const direct = loadDragon(this.config.stateDir, scopeKey, cleanName);
-    if (direct) {
-      return { scopeKey, scopeCwd, dragon: direct };
+    const skipDefaultScope = !trimmedCwd && (this.isPluginRoot(baseCwd) || this.isInstalledRuntimeDir(baseCwd));
+    if (!skipDefaultScope) {
+      const direct = loadDragon(this.config.stateDir, scopeKey, cleanName);
+      if (direct) {
+        return { scopeKey, scopeCwd, dragon: direct };
+      }
     }
-    if (!cwd) {
+    if (!trimmedCwd) {
       const allMatches = listDragons(this.config.stateDir).filter(
         (d) => d.name === cleanName
       );
-      if (allMatches.length === 1) {
+      const workspaceMatches = allMatches.filter(
+        (d) => !this.isInstalledRuntimeDir(d.cwd)
+      );
+      const candidates = workspaceMatches.length > 0 ? workspaceMatches : allMatches;
+      if (candidates.length === 1) {
         return {
-          scopeKey: allMatches[0].scopeKey,
-          scopeCwd: allMatches[0].scopeCwd,
-          dragon: allMatches[0]
+          scopeKey: candidates[0].scopeKey,
+          scopeCwd: candidates[0].scopeCwd,
+          dragon: candidates[0]
         };
       }
     }
@@ -17545,7 +17593,7 @@ var DragonManager = class {
     if (!prompt) {
       throw new Error("prompt must be non-empty.");
     }
-    const baseCwd = import_node_path5.default.resolve(input.cwd || process.cwd());
+    const baseCwd = this.resolveRunCwd(input.cwd, name);
     if (!import_node_fs5.default.existsSync(baseCwd) || !import_node_fs5.default.statSync(baseCwd).isDirectory()) {
       throw new Error(`cwd does not exist or is not a directory: ${baseCwd}`);
     }
@@ -17602,6 +17650,7 @@ var DragonManager = class {
         worktreePath,
         repoRoot,
         threadId: resumeThreadId,
+        codexHome: isOpenCode ? void 0 : this.config.codexHome,
         history: [],
         lastSandbox: sandbox,
         lastReasoningEffort: input.reasoningEffort,
@@ -17623,6 +17672,7 @@ var DragonManager = class {
         }
       }
       dragon.threadId = resumeThreadId;
+      dragon.codexHome = isOpenCode ? void 0 : this.config.codexHome;
       if (input.cwd && !dragon.worktreePath) {
         dragon.cwd = baseCwd;
       }
@@ -17646,6 +17696,7 @@ var DragonManager = class {
         }
         dragon.threadId = void 0;
       }
+      dragon.codexHome = isOpenCode ? void 0 : this.config.codexHome;
       if (input.cwd && !dragon.worktreePath) {
         dragon.cwd = baseCwd;
       }
@@ -17657,10 +17708,18 @@ var DragonManager = class {
       sessionMode = "fresh";
     } else {
       if (dragon.threadId) {
+        if (!isOpenCode && dragon.codexHome && realpathSafe(dragon.codexHome) !== realpathSafe(this.config.codexHome) && !inspectNativeRollout(dragon.threadId, this.config.codexHome)) {
+          throw new Error(
+            `Dragon "${name}" thread ${dragon.threadId} belongs to CODEX_HOME="${dragon.codexHome}" and was not found under current CODEX_HOME="${this.config.codexHome}" (Codex profile likely switched). Re-run with fresh: true to start a new thread under "${name}", or switch CODEX_HOME back.`
+          );
+        }
         resumeThreadId = dragon.threadId;
         sessionMode = "resume";
       } else {
         sessionMode = "new";
+      }
+      if (!isOpenCode && !dragon.codexHome) {
+        dragon.codexHome = this.config.codexHome;
       }
       dragon.lastSandbox = sandbox;
       if (input.reasoningEffort !== void 0) {
@@ -17894,14 +17953,20 @@ var DragonManager = class {
       }
       return { text: lines.join("\n") };
     }
-    const scopeKey = input.allWorkspaces ? void 0 : resolveScope(import_node_path5.default.resolve(input.cwd || process.cwd())).scopeKey;
+    const trimmedCwd = input.cwd?.trim();
+    const implicitAllWorkspaces = !trimmedCwd && input.allWorkspaces !== false && (this.isPluginRoot(process.cwd()) || this.isInstalledRuntimeDir(process.cwd()));
+    const showAll = input.allWorkspaces === true || implicitAllWorkspaces;
+    const scopeKey = showAll ? void 0 : resolveScope(import_node_path5.default.resolve(trimmedCwd || process.cwd())).scopeKey;
     const dragons = listDragons(this.config.stateDir, scopeKey);
     if (dragons.length === 0) {
       return {
-        text: `No dragons in ${input.allWorkspaces ? "any workspace" : "this workspace"}.`
+        text: `No dragons in ${showAll ? "any workspace" : "this workspace"}.`
       };
     }
-    const rows = [
+    const rows = showAll ? [
+      "| Dragon | Workspace | Status | Steps | Context | Sandbox | Thread |",
+      "|---|---|---|---:|---|---|---|"
+    ] : [
       "| Dragon | Status | Steps | Context | Sandbox | Thread |",
       "|---|---|---:|---|---|---|"
     ];
@@ -17912,7 +17977,7 @@ var DragonManager = class {
       const ctxStr = rec ? `${formatTokens(rec.contextTokens)}${rec.compactions > 0 ? ` / c${rec.compactions}` : ""}` : "\u2014";
       const threadStr = d.threadId ? `\`${d.threadId.slice(0, 8)}...\`` : "\u2014";
       rows.push(
-        `| **${d.name}** | ${statusStr} | ${rec?.stepCount ?? 0} | ${ctxStr} | ${d.lastSandbox}${rec?.networkAccess ? "+network" : ""} | ${threadStr} |`
+        showAll ? `| **${d.name}** | \`${d.cwd}\` | ${statusStr} | ${rec?.stepCount ?? 0} | ${ctxStr} | ${d.lastSandbox}${rec?.networkAccess ? "+network" : ""} | ${threadStr} |` : `| **${d.name}** | ${statusStr} | ${rec?.stepCount ?? 0} | ${ctxStr} | ${d.lastSandbox}${rec?.networkAccess ? "+network" : ""} | ${threadStr} |`
       );
     }
     return { text: rows.join("\n") };
@@ -17991,7 +18056,7 @@ var taskFields = {
   },
   cwd: {
     type: "string",
-    description: "Working directory path. Defaults to current workspace directory."
+    description: "Absolute path to your active project workspace directory. Always pass explicitly (omitting fails when the MCP server runs from its plugin directory)."
   },
   fresh: {
     type: "boolean",
@@ -18027,7 +18092,7 @@ var taskFields = {
 var TOOLS = [
   {
     name: "dragon_run",
-    description: "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
+    description: "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Always pass explicit cwd for your project workspace. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
     inputSchema: {
       type: "object",
       properties: {

@@ -36,6 +36,7 @@ export interface DragonRecord {
   worktreePath?: string;
   repoRoot?: string;
   threadId?: string;
+  codexHome?: string;
   history: ThreadHistoryEntry[];
   activeRunId?: string;
   lastRunId?: string;

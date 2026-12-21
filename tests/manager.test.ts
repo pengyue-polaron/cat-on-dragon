@@ -265,3 +265,83 @@ test("full lifecycle: host full-access inheritance, resume, fresh+history, file 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("rejects plugin runtime cwd fallback, guards cross-CODEX_HOME resume, and lists all workspaces from plugin dir", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "crd-cwd-guard-"));
+  const fakePluginDir = path.join(root, "cat-on-dragon-runtime");
+  const repoDir = path.join(root, "project-a");
+  const stateDir = path.join(root, "state");
+  const codexHome1 = path.join(root, "codex-1");
+  const codexHome2 = path.join(root, "codex-2");
+  fs.mkdirSync(path.join(fakePluginDir, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(fakePluginDir, "plugin.json"), '{"name":"cat-on-dragon"}\n', "utf8");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(codexHome1, { recursive: true });
+  fs.mkdirSync(codexHome2, { recursive: true });
+  initGitRepo(repoDir);
+  const fakeCodex = createFakeCodex(root);
+
+  const origCwd = process.cwd();
+  try {
+    process.chdir(fakePluginDir);
+    const mgr1 = new DragonManager({
+      workerEntryPath: WORKER_CJS,
+      pluginRoot: fakePluginDir,
+      env: { ...process.env },
+      config: {
+        codexBin: fakeCodex,
+        codexPrefixArgs: [],
+        stateDir,
+        codexHome: codexHome1,
+        hostPermission: { fullAccess: false },
+      },
+    });
+
+    // Omitting cwd when process.cwd() is plugin dir must fail
+    assert.throws(
+      () => mgr1.dragonRun({ name: "oops", prompt: "hello" }),
+      /cwd is required/
+    );
+    // Explicitly targeting the installed non-git plugin runtime dir must also fail
+    assert.throws(
+      () => mgr1.dragonRun({ name: "oops", cwd: fakePluginDir, prompt: "hello" }),
+      /Refusing to run dragon/
+    );
+
+    // Explicit project workspace cwd succeeds
+    mgr1.dragonRun({ name: "worker", cwd: repoDir, prompt: "first" });
+    const w1 = await mgr1.dragonWait({ names: ["worker"], cwd: repoDir, timeoutSeconds: 15 });
+    assert.equal(w1.runs[0].status, "completed");
+
+    // dragon_status with omitted cwd from plugin dir lists all workspaces with Workspace column
+    const statusText = mgr1.dragonStatus({}).text;
+    assert.match(statusText, /\| Dragon \| Workspace \|/);
+    assert.match(statusText, /\*\*worker\*\*/);
+    assert.ok(statusText.includes(repoDir));
+
+    // Switching CODEX_HOME blocks stale thread resume with actionable hint, while fresh=true succeeds
+    const mgr2 = new DragonManager({
+      workerEntryPath: WORKER_CJS,
+      pluginRoot: fakePluginDir,
+      env: { ...process.env },
+      config: {
+        codexBin: fakeCodex,
+        codexPrefixArgs: [],
+        stateDir,
+        codexHome: codexHome2,
+        hostPermission: { fullAccess: false },
+      },
+    });
+    assert.throws(
+      () => mgr2.dragonRun({ name: "worker", cwd: repoDir, prompt: "resume across profiles" }),
+      /CODEX_HOME.*fresh: true/
+    );
+    mgr2.dragonRun({ name: "worker", cwd: repoDir, fresh: true, prompt: "fresh after switch" });
+    const w2 = await mgr2.dragonWait({ names: ["worker"], cwd: repoDir, timeoutSeconds: 15 });
+    assert.equal(w2.runs[0].status, "completed");
+    assert.match(w2.text, /mode=new/);
+  } finally {
+    process.chdir(origCwd);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
