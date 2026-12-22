@@ -94,6 +94,8 @@ npm run check           # typecheck + bundle dist/server.cjs & dist/worker.cjs +
 ./scripts/install.sh    # installs into ~/.gemini/config/plugins/cat-on-dragon
 ```
 
+New workers load the installed bundle. After updating the server, use `/mcp` in an idle Antigravity session and select **Restart** on `cat-on-dragon_dragon`. This preserves the conversation.
+
 Validate anytime with `agy plugin validate ~/.gemini/config/plugins/cat-on-dragon --strict`.
 
 ### Optional Environment Variables

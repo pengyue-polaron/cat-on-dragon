@@ -150,7 +150,13 @@ fs.appendFileSync(process.env.TEST_LOG, prompt + "\\n");
 if (prompt === "fail") process.exit(7);
 if (prompt === "long") await new Promise(r => setTimeout(r, 1450));
 if (prompt === "slow") await new Promise(r => setTimeout(r, 700));
-console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"result-" + prompt}}));
+const emit = event => console.log(JSON.stringify(event));
+if (["retry", "incomplete", "terminal"].includes(prompt)) emit({type:"error",message:"transient transport error"});
+if (prompt === "file") fs.writeFileSync(process.argv[process.argv.indexOf("-o") + 1], "result-file");
+else if (prompt !== "empty") emit({type:"item.completed",item:{type:"agent_message",text:"result-" + prompt}});
+if (prompt === "terminal") emit({type:"turn.failed",error:{message:"provider rejected request"}});
+else if (!["incomplete", "partial"].includes(prompt)) emit({type:"turn.completed"});
+if (prompt === "badexit") process.exitCode = 7;
 `, { mode: 0o755 });
   const clients = new Set<Client>();
   t.after(async () => {
@@ -174,6 +180,30 @@ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",tex
   }
   return { connect, log, calls: () => fs.readFileSync(log,"utf8").trim().split("\n").sort() };
 }
+
+test("Codex requires a successful turn, a reply and a clean exit, even after a stream error", async t => {
+  const { connect } = await fixture(t);
+  const { call } = await connect();
+  const run = (...names: string[]) => call("dragon_run", { tasks: names.map(name => ({name, prompt: name})) });
+  const recovered = await run("retry", "file");
+  assert.match(recovered, /retry \| COMPLETED/);
+  assert.match(recovered, /result-retry/);
+  assert.doesNotMatch(recovered, /transient transport error/);
+  assert.match(recovered, /file \| COMPLETED/);
+  assert.match(recovered, /result-file/);
+  const errors = await run("terminal", "incomplete", "badexit");
+  assert.match(errors, /terminal \| FAILED/);
+  assert.match(errors, /provider rejected request/);
+  assert.match(errors, /incomplete \| FAILED/);
+  assert.match(errors, /transient transport error/);
+  assert.match(errors, /badexit \| FAILED/);
+  assert.match(errors, /exited with code 7/);
+  const missing = await run("empty", "partial");
+  assert.match(missing, /empty \| FAILED/);
+  assert.match(missing, /Codex returned no reply/);
+  assert.match(missing, /partial \| FAILED/);
+  assert.match(missing, /without a completed turn/);
+});
 
 test("one batch returns all outcomes, even if a sibling fails or cannot start", async t => {
   const { connect, calls } = await fixture(t);

@@ -52,8 +52,16 @@ cp "${REPO_DIR}/README.md" "${TARGET_DIR}/README.md"
 cp -r "${REPO_DIR}/assets/." "${TARGET_DIR}/assets/"
 cp "${REPO_DIR}/rules/AGENTS.md" "${TARGET_DIR}/rules/AGENTS.md"
 cp "${REPO_DIR}/skills/cat-on-dragon/SKILL.md" "${TARGET_DIR}/skills/cat-on-dragon/SKILL.md"
-cp "${REPO_DIR}/dist/server.cjs" "${TARGET_DIR}/dist/server.cjs"
-cp "${REPO_DIR}/dist/worker.cjs" "${TARGET_DIR}/dist/worker.cjs"
+# Detached workers may start during an upgrade. Publish complete files only.
+for bundle in worker.cjs server.cjs; do
+  dest="${TARGET_DIR}/dist/${bundle}"
+  cmp -s "${REPO_DIR}/dist/${bundle}" "$dest" && continue
+  tmp="$(mktemp "${dest}.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  cp "${REPO_DIR}/dist/${bundle}" "$tmp"
+  mv -f "$tmp" "$dest"
+  trap - EXIT
+done
 
 "${NODE_BIN}" - "${TARGET_DIR}" "${NODE_BIN}" "${CODEX_BIN}" "$REPO_DIR" <<'JS'
 const fs = require("node:fs");
@@ -68,9 +76,14 @@ const dest = path.join(targetDir, "mcp_config.json");
 const prior = fs.existsSync(dest) ? JSON.parse(fs.readFileSync(dest, "utf8")).mcpServers?.dragon : null;
 if (prior?.env) dragon.env = prior.env;
 if (codexBin) dragon.env = { ...dragon.env, CRD_CODEX_BIN: codexBin };
-fs.writeFileSync(dest, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+const content = JSON.stringify(cfg, null, 2) + "\n";
+if (!prior || fs.readFileSync(dest, "utf8") !== content) {
+  const tmp = dest + "." + process.pid;
+  fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
+  fs.renameSync(tmp, dest);
+}
 
 JS
 
 echo "Installed cat-on-dragon into ${TARGET_DIR}"
-echo "Restart or open a new Antigravity session to load the 4 dragon_* tools."
+echo "Existing sessions keep their MCP server. After a server upgrade, use /mcp and Restart cat-on-dragon_dragon when idle."

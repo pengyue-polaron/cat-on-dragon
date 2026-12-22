@@ -10,6 +10,9 @@ export interface ParsedEventDelta {
   cachedInputTokens?: number;
   outputTokens?: number;
   compactionDelta?: number;
+  turnCompleted?: boolean;
+  // Codex may retry a stream error and still complete the turn.
+  streamError?: string;
   error?: string;
 }
 
@@ -129,6 +132,7 @@ export function parseCodexExecLine(line: string): ParsedEventDelta | null {
       contextTokens: input,
       cachedInputTokens: cached,
       outputTokens: output,
+      turnCompleted: true,
       lastEvent: "turn completed",
     };
   }
@@ -148,7 +152,7 @@ export function parseCodexExecLine(line: string): ParsedEventDelta | null {
   if (type === "error") {
     const message =
       typeof obj.message === "string" ? obj.message : "Codex error";
-    return { error: message, lastEvent: "error" };
+    return { streamError: message, lastEvent: "error" };
   }
 
   return null;

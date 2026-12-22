@@ -170,6 +170,7 @@ function parseCodexExecLine(line) {
       contextTokens: input,
       cachedInputTokens: cached,
       outputTokens: output,
+      turnCompleted: true,
       lastEvent: "turn completed"
     };
   }
@@ -180,7 +181,7 @@ function parseCodexExecLine(line) {
   }
   if (type === "error") {
     const message = typeof obj.message === "string" ? obj.message : "Codex error";
-    return { error: message, lastEvent: "error" };
+    return { streamError: message, lastEvent: "error" };
   }
   return null;
 }
@@ -329,13 +330,6 @@ function finalizeRun(spec, run, status, exitCode, error) {
     0,
     Date.now() - new Date(run.startedAt).getTime()
   );
-  if (!run.lastAgentMessage && import_node_fs3.default.existsSync(spec.outputPath)) {
-    try {
-      const fromFile = import_node_fs3.default.readFileSync(spec.outputPath, "utf8").trim();
-      if (fromFile) run.lastAgentMessage = fromFile;
-    } catch {
-    }
-  }
   if (run.threadId && spec.engine !== "opencode") {
     const nativeMetrics = inspectNativeRollout(run.threadId, spec.codexHome);
     if (nativeMetrics) {
@@ -428,6 +422,8 @@ async function main() {
   });
   child.stdin.write(spec.prompt);
   child.stdin.end();
+  let turnCompleted = false;
+  let streamError;
   const rl = import_node_readline.default.createInterface({ input: child.stdout });
   rl.on("line", (line) => {
     eventsStream.write(line + "\n");
@@ -473,6 +469,8 @@ async function main() {
       run.compactions += delta.compactionDelta;
       forceSave = true;
     }
+    if (delta.turnCompleted) turnCompleted = true;
+    if (delta.streamError) streamError = delta.streamError;
     if (delta.error) {
       run.error = delta.error;
       forceSave = true;
@@ -523,17 +521,26 @@ async function main() {
     eventsStream.end();
     stderrStream.end();
     let status;
-    let errMsg = run.error;
+    let errMsg = run.error ?? (turnCompleted ? void 0 : streamError);
     if (openCode && run.lastAgentMessage) {
       import_node_fs3.default.writeFileSync(spec.outputPath, run.lastAgentMessage, { mode: 384 });
+    } else if (!openCode && !run.lastAgentMessage?.trim()) {
+      try {
+        run.lastAgentMessage = import_node_fs3.default.readFileSync(spec.outputPath, "utf8").trim();
+      } catch {
+      }
     }
     if (stoppedBySignal || loadRun(spec.stateDir, spec.runId)?.status === "stopped") {
       status = "stopped";
-    } else if (openCode && code === 0 && !run.error && (!run.threadId || !run.lastAgentMessage?.trim())) {
-      status = "failed";
-      errMsg = "OpenCode returned no session ID or reply";
-    } else if (code === 0 && !run.error) {
-      status = "completed";
+    } else if (code === 0 && !errMsg) {
+      if (openCode && (!run.threadId || !run.lastAgentMessage?.trim())) {
+        errMsg = "OpenCode returned no session ID or reply";
+      } else if (!openCode && !turnCompleted) {
+        errMsg = "Codex exited without a completed turn";
+      } else if (!run.lastAgentMessage?.trim()) {
+        errMsg = "Codex returned no reply";
+      }
+      status = errMsg ? "failed" : "completed";
     } else {
       status = "failed";
       if (!errMsg) {

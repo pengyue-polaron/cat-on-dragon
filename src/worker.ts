@@ -60,16 +60,6 @@ function finalizeRun(
     Date.now() - new Date(run.startedAt).getTime()
   );
 
-  // Fallback to -o output file if JSONL stream missed the final agent message
-  if (!run.lastAgentMessage && fs.existsSync(spec.outputPath)) {
-    try {
-      const fromFile = fs.readFileSync(spec.outputPath, "utf8").trim();
-      if (fromFile) run.lastAgentMessage = fromFile;
-    } catch {
-      // ignore
-    }
-  }
-
   // Enrich with native Codex rollout metrics (compactions & latest token count)
   if (run.threadId && spec.engine !== "opencode") {
     const nativeMetrics = inspectNativeRollout(run.threadId, spec.codexHome);
@@ -173,6 +163,8 @@ async function main(): Promise<void> {
   child.stdin.write(spec.prompt);
   child.stdin.end();
 
+  let turnCompleted = false;
+  let streamError: string | undefined;
   const rl = readline.createInterface({ input: child.stdout });
   rl.on("line", (line) => {
     eventsStream.write(line + "\n");
@@ -220,6 +212,8 @@ async function main(): Promise<void> {
       run.compactions += delta.compactionDelta;
       forceSave = true;
     }
+    if (delta.turnCompleted) turnCompleted = true;
+    if (delta.streamError) streamError = delta.streamError;
     if (delta.error) {
       run.error = delta.error;
       forceSave = true;
@@ -279,18 +273,29 @@ async function main(): Promise<void> {
     stderrStream.end();
 
     let status: RunRecord["status"];
-    let errMsg = run.error;
+    let errMsg = run.error ?? (turnCompleted ? undefined : streamError);
 
     if (openCode && run.lastAgentMessage) {
       fs.writeFileSync(spec.outputPath, run.lastAgentMessage, { mode: 0o600 });
+    } else if (!openCode && !run.lastAgentMessage?.trim()) {
+      // A final reply may be present only in Codex's -o output.
+      try {
+        run.lastAgentMessage = fs.readFileSync(spec.outputPath, "utf8").trim();
+      } catch {
+        // Missing output is handled below after checking the exit status.
+      }
     }
     if (stoppedBySignal || loadRun(spec.stateDir, spec.runId)?.status === "stopped") {
       status = "stopped";
-    } else if (openCode && code === 0 && !run.error && (!run.threadId || !run.lastAgentMessage?.trim())) {
-      status = "failed";
-      errMsg = "OpenCode returned no session ID or reply";
-    } else if (code === 0 && !run.error) {
-      status = "completed";
+    } else if (code === 0 && !errMsg) {
+      if (openCode && (!run.threadId || !run.lastAgentMessage?.trim())) {
+        errMsg = "OpenCode returned no session ID or reply";
+      } else if (!openCode && !turnCompleted) {
+        errMsg = "Codex exited without a completed turn";
+      } else if (!run.lastAgentMessage?.trim()) {
+        errMsg = "Codex returned no reply";
+      }
+      status = errMsg ? "failed" : "completed";
     } else {
       status = "failed";
       if (!errMsg) {
