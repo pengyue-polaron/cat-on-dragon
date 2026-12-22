@@ -13,7 +13,7 @@ description: >-
 
 ## 猫骑鲸 · DeepSeek via OpenCode (explicit user request only)
 
-Use `dragon_run(name, prompt, engine: "opencode")` only when the user invokes “猫骑鲸” or explicitly asks to use DeepSeek for this task. Repeat the engine on each follow-up or batch item. Reuse the name for continuity. The worker selects OpenCode Build with `opencode-go/deepseek-v4.1-flash`. Omit Codex-specific options. Never retry with another model on failure. Keep private media, credentials and vault contents out of this route. Use the same wait/status/stop tools for both engines.
+Use `dragon_run(name, prompt, engine: "opencode")` only when the user invokes “猫骑鲸” or explicitly asks to use DeepSeek for this task. Repeat the engine on each follow-up or batch item. Reuse the name for continuity. The worker selects OpenCode Build with the locally configured DeepSeek Flash provider. Do not pass a model override. Omit Codex-specific options. Never retry with another model on failure. Keep private media, credentials and vault contents out of this route. Use the same wait/status/stop tools for both engines.
 
 Default to Codex for other tasks. Use a different name or an intentional `fresh: true` when switching engines. Adopt only a matching session ID (OpenCode IDs begin with `ses_`).
 

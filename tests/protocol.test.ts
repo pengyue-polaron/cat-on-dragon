@@ -112,7 +112,7 @@ test("launch and recovery are background tools with transport headroom", () => {
   assert.ok(server.timeoutSeconds > 86400);
 });
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, provider = "", expectedModel = "opencode-go/deepseek-v4.1-flash") {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "crd-auto-"));
   const fake = path.join(tmp, "fake.mjs");
   const log = path.join(tmp, "calls");
@@ -123,7 +123,7 @@ import assert from "node:assert/strict";
 const args = process.argv.slice(2);
 const prompt = fs.readFileSync(0, "utf8");
 assert.equal(args[0], "run");
-assert.equal(args[args.indexOf("-m") + 1], "opencode-go/deepseek-v4.1-flash");
+assert.equal(args[args.indexOf("-m") + 1], ${JSON.stringify(expectedModel)});
 assert.equal(args[args.indexOf("--agent") + 1], "build");
 assert.equal(args[args.indexOf("--format") + 1], "json");
 assert.ok(!args.includes(prompt));
@@ -168,7 +168,7 @@ if (prompt === "badexit") process.exitCode = 7;
     clients.add(client);
     await client.connect(new StdioClientTransport({
       command: process.execPath, args: [SERVER_CJS],
-      env: { ...process.env, TEST_LOG: log, CRD_CODEX_BIN: fake, CRD_OPENCODE_BIN: fakeOpenCode, CRD_STATE_DIR: path.join(tmp,"state") },
+      env: { ...process.env, CRD_DEEPSEEK_PROVIDER: provider, TEST_LOG: log, CRD_CODEX_BIN: fake, CRD_OPENCODE_BIN: fakeOpenCode, CRD_STATE_DIR: path.join(tmp,"state") },
     }));
     return {
       close: () => client.close(),
@@ -281,6 +281,15 @@ test("OpenCode uses pinned DeepSeek and resumes only within the same engine", as
   assert.match(await call("dragon_run", { name: task.name, prompt: "implicit" }), /fresh/i);
   assert.match(await call("dragon_run", { name: task.name, prompt: "codex", fresh: true }), /result-codex/);
   assert.deepEqual(calls(), [JSON.stringify(prompt), JSON.stringify("resume"), "codex"]);
+});
+
+test("OpenCode honors the local DeepSeek provider without accepting a task override", async t => {
+  const { connect, calls } = await fixture(t, "deepseek", "deepseek/deepseek-flash");
+  const { call } = await connect();
+  const task = { name: "local", engine: "opencode", prompt: "direct" };
+  assert.match(await call("dragon_run", { ...task, model: "opencode-go/deepseek-v4.1-flash" }), /pinned DeepSeek/);
+  assert.match(await call("dragon_run", task), /reply-direct/);
+  assert.deepEqual(calls(), [JSON.stringify(task.prompt)]);
 });
 
 test("OpenCode stops a running process and reports the stopped outcome", async t => {

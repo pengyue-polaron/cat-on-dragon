@@ -32,7 +32,9 @@ import type {
   WorkerSpec,
 } from "./types.ts";
 
-export const DEEPSEEK_MODEL = "opencode-go/deepseek-v4.1-flash";
+export const DEEPSEEK_MODEL = process.env.CRD_DEEPSEEK_PROVIDER === "deepseek"
+  ? "deepseek/deepseek-flash"
+  : "opencode-go/deepseek-v4.1-flash";
 
 export interface DragonRunInput {
   engine?: Engine;

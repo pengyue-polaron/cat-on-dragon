@@ -44,9 +44,9 @@ The plugin bundles [collaboration principles](rules/AGENTS.md) and a [tool guide
 
 ## Choosing an engine
 
-“猫骑龙” uses Codex by default. When the user invokes “猫骑鲸” or explicitly requests DeepSeek, pass `{"name":"review","engine":"opencode","prompt":"Explain the current changes"}` to `dragon_run`. Repeat the engine and name to resume, including inside batch items. Changing engines requires a new name or `fresh: true`. All four tools work with either engine.
+“猫骑龙” uses Codex by default. When the user invokes “猫骑鲸” or explicitly requests DeepSeek, pass `{"name":"review","cwd":"/absolute/path/to/project","engine":"opencode","prompt":"Explain the current changes"}` to `dragon_run`. Repeat the engine and name to resume, including inside batch items. Changing engines requires a new name or `fresh: true`. All four tools work with either engine.
 
-Install and authenticate OpenCode separately. The worker pins Build to `opencode-go/deepseek-v4.1-flash` without automatic model fallback or permission approvals. OpenCode uses its own permissions. Codex sandbox, network and reasoning options are rejected. Keep secrets and private media out of prompts. The local registry stores task prompts, events and replies.
+Install and authenticate OpenCode separately. The worker pins Build to the configured DeepSeek Flash model without automatic model fallback or permission approvals. OpenCode uses its own permissions. Codex sandbox, network and reasoning options are rejected. Keep secrets and private media out of prompts. The local registry stores task prompts, events and replies.
 
 ## The Four MCP Verbs
 
@@ -102,6 +102,7 @@ Validate anytime with `agy plugin validate ~/.gemini/config/plugins/cat-on-drago
 
 | Variable | Default | Description |
 |---|---|---|
+| `CRD_DEEPSEEK_PROVIDER` | `opencode-go` | Set to `deepseek` for `deepseek/deepseek-flash`. The default uses `opencode-go/deepseek-v4.1-flash`. |
 | `CRD_OPENCODE_BIN` | `~/.opencode/bin/opencode` or PATH | Optional OpenCode executable path. |
 | `CRD_CODEX_BIN` | `codex` | Codex executable name or path (pass-through; auth stays external). |
 | `CRD_CODEX_ARGS` | *(empty)* | Optional prefix args for wrapper binaries (JSON array or space-separated). |

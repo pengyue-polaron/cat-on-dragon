@@ -17439,7 +17439,7 @@ function inspectNativeRollout(threadId, codexHome) {
 }
 
 // src/manager.ts
-var DEEPSEEK_MODEL = "opencode-go/deepseek-v4.1-flash";
+var DEEPSEEK_MODEL = process.env.CRD_DEEPSEEK_PROVIDER === "deepseek" ? "deepseek/deepseek-flash" : "opencode-go/deepseek-v4.1-flash";
 function formatDuration(ms) {
   const sec = Math.max(0, Math.round(ms / 1e3));
   if (sec < 60) return `${sec}s`;
