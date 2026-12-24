@@ -151,6 +151,7 @@ if (prompt === "fail") process.exit(7);
 if (prompt === "long") await new Promise(r => setTimeout(r, 1450));
 if (prompt === "slow") await new Promise(r => setTimeout(r, 700));
 const emit = event => console.log(JSON.stringify(event));
+emit({type:"thread.started", thread_id:process.argv[3] === "resume" ? process.argv.at(-2) : "tid-" + prompt});
 if (["retry", "incomplete", "terminal"].includes(prompt)) emit({type:"error",message:"transient transport error"});
 if (prompt === "file") fs.writeFileSync(process.argv[process.argv.indexOf("-o") + 1], "result-file");
 else if (prompt !== "empty") emit({type:"item.completed",item:{type:"agent_message",text:"result-" + prompt}});
@@ -203,6 +204,28 @@ test("Codex requires a successful turn, a reply and a clean exit, even after a s
   assert.match(missing, /Codex returned no reply/);
   assert.match(missing, /partial \| FAILED/);
   assert.match(missing, /without a completed turn/);
+});
+
+test("review context is selected per batch item, with recovery and history preserved", async t => {
+  const { connect } = await fixture(t);
+  const { call } = await connect();
+  const audit = { name: "audit", sandbox: "read-only" };
+  const peer = { name: "peer", sandbox: "read-only" };
+  const run = (tasks: object[]) => call("dragon_run", { tasks });
+  await run([{ ...audit, prompt: "initial" }, { ...peer, prompt: "other" }]);
+  const result = await run([
+    { ...audit, prompt: "same" },
+    { ...peer, prompt: "same", fresh: false },
+  ]);
+  assert.match(result, /audit \| COMPLETED .* fresh ·/);
+  assert.match(result, /peer \| COMPLETED .* resume ·/);
+  const status = await call("dragon_status", { name: "audit", includeHistory: true });
+  assert.match(status, /tid-initial/);
+  assert.match(status, /tid-same/);
+  assert.match(await call("dragon_run", { ...audit, prompt: "terminal", resumeThreadId: "tid-initial" }),
+    /FAILED .* resume ·/);
+  assert.match(await call("dragon_run", { ...audit, prompt: "recover" }), /COMPLETED .* resume ·/);
+  assert.match(await call("dragon_status", { name: "audit" }), /codex resume tid-initial/);
 });
 
 test("one batch returns all outcomes, even if a sibling fails or cannot start", async t => {

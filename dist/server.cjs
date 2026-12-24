@@ -17632,6 +17632,7 @@ var DragonManager = class {
     const { sandbox, source: sandboxSource } = isOpenCode ? { sandbox: "opencode", source: "native" } : resolveSandbox(input.sandbox, this.env, this.config.hostPermission);
     let sessionMode = "new";
     let resumeThreadId = input.resumeThreadId?.trim() || void 0;
+    const fresh = input.fresh ?? (!resumeThreadId && input.sandbox === "read-only" && dragon?.lastSandbox === "read-only" && !!dragon.threadId && !!dragon.lastRunId && loadRun(this.config.stateDir, dragon.lastRunId)?.status === "completed");
     if (!dragon) {
       let effectiveCwd = baseCwd;
       let worktreePath;
@@ -17658,7 +17659,7 @@ var DragonManager = class {
         updatedAt: nowIso
       };
       sessionMode = resumeThreadId ? "resume" : "new";
-    } else if (resumeThreadId) {
+    } else if (resumeThreadId || fresh) {
       if (dragon.threadId && dragon.threadId !== resumeThreadId) {
         dragon.history.push({
           engine: dragon.engine ?? "codex",
@@ -17681,31 +17682,7 @@ var DragonManager = class {
         dragon.lastReasoningEffort = input.reasoningEffort;
       }
       dragon.updatedAt = nowIso;
-      sessionMode = "resume";
-    } else if (input.fresh) {
-      if (dragon.threadId) {
-        dragon.history.push({
-          engine: dragon.engine ?? "codex",
-          threadId: dragon.threadId,
-          archivedAt: nowIso,
-          reason: "fresh",
-          lastRunId: dragon.lastRunId
-        });
-        if (dragon.history.length > 20) {
-          dragon.history = dragon.history.slice(-20);
-        }
-        dragon.threadId = void 0;
-      }
-      dragon.codexHome = isOpenCode ? void 0 : this.config.codexHome;
-      if (input.cwd && !dragon.worktreePath) {
-        dragon.cwd = baseCwd;
-      }
-      dragon.lastSandbox = sandbox;
-      if (input.reasoningEffort !== void 0) {
-        dragon.lastReasoningEffort = input.reasoningEffort;
-      }
-      dragon.updatedAt = nowIso;
-      sessionMode = "fresh";
+      sessionMode = resumeThreadId ? "resume" : "fresh";
     } else {
       if (dragon.threadId) {
         if (!isOpenCode && dragon.codexHome && realpathSafe(dragon.codexHome) !== realpathSafe(this.config.codexHome) && !inspectNativeRollout(dragon.threadId, this.config.codexHome)) {
@@ -17728,7 +17705,7 @@ var DragonManager = class {
       dragon.updatedAt = nowIso;
     }
     dragon.engine = engine;
-    if (model !== void 0 || input.fresh) dragon.lastModel = model;
+    if (model !== void 0 || fresh) dragon.lastModel = model;
     if (isOpenCode) dragon.lastReasoningEffort = void 0;
     const peerNotes = [];
     for (const peer of listDragons(this.config.stateDir, scopeKey)) {
@@ -18060,7 +18037,7 @@ var taskFields = {
   },
   fresh: {
     type: "boolean",
-    description: "Start a brand-new thread under this dragon name (archiving the old threadId in history) instead of resuming."
+    description: "True for self-contained tasks. False to continue from prior work, including rechecks. Omitted: a read-only request after a completed read-only turn starts fresh, otherwise resume. Previous IDs stay in history."
   },
   resumeThreadId: {
     type: "string",
@@ -18092,7 +18069,7 @@ var taskFields = {
 var TOOLS = [
   {
     name: "dragon_run",
-    description: "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Always pass explicit cwd for your project workspace. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
+    description: "Run Codex or explicitly requested DeepSeek via OpenCode in the background. Pass absolute cwd and name + prompt, or tasks for one combined reply. No extra wait. Choose fresh per task: true if self-contained, false if it needs prior findings. Set sandbox=read-only explicitly on each Codex audit.",
     inputSchema: {
       type: "object",
       properties: {
@@ -18243,7 +18220,7 @@ function parseTasks(args) {
 async function main() {
   const manager = new DragonManager();
   const server = new Server(
-    { name: "cat-on-dragon", version: "0.3.0" },
+    { name: "cat-on-dragon", version: "0.4.0" },
     { capabilities: { tools: {} } }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

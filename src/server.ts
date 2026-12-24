@@ -31,7 +31,7 @@ const taskFields = {
   fresh: {
     type: "boolean",
     description:
-      "Start a brand-new thread under this dragon name (archiving the old threadId in history) instead of resuming.",
+      "True for self-contained tasks. False to continue from prior work, including rechecks. Omitted: a read-only request after a completed read-only turn starts fresh, otherwise resume. Previous IDs stay in history.",
   },
   resumeThreadId: {
     type: "string",
@@ -70,7 +70,7 @@ const TOOLS: Tool[] = [
   {
     name: "dragon_run",
     description:
-      "Run Codex (default) or explicitly requested DeepSeek via OpenCode in the background and receive results automatically. Always pass explicit cwd for your project workspace. Use name + prompt for one Dragon, or tasks for parallel Dragons with ONE combined reply. No extra dragon_wait. Names resume by default. Set sandbox=read-only explicitly on every Codex audit turn.",
+      "Run Codex or explicitly requested DeepSeek via OpenCode in the background. Pass absolute cwd and name + prompt, or tasks for one combined reply. No extra wait. Choose fresh per task: true if self-contained, false if it needs prior findings. Set sandbox=read-only explicitly on each Codex audit.",
     inputSchema: {
       type: "object",
       properties: {
@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   const manager = new DragonManager();
 
   const server = new Server(
-    { name: "cat-on-dragon", version: "0.3.0" },
+    { name: "cat-on-dragon", version: "0.4.0" },
     { capabilities: { tools: {} } }
   );
 

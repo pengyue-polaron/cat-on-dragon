@@ -19,7 +19,9 @@ Default to Codex for other tasks. Use a different name or an intentional `fresh:
 
 ## Start or continue
 
-`dragon_run(name, prompt, cwd, ...)` starts a background task and returns its result on completion. Always pass explicit absolute `cwd` for the active project workspace (omitting `cwd` is rejected when the MCP server starts in its plugin directory). No extra wait is needed. A name resumes its thread in that workspace. Use `fresh: true` to archive the current thread and start over, or `resumeThreadId` to adopt an existing thread.
+`dragon_run(name, prompt, cwd, ...)` starts a background task and returns its result on completion. Pass absolute project `cwd`. No extra wait is needed.
+
+Choose per task. Use `fresh: true` for a self-contained brief or independent opinion. Use the same name with `fresh: false` to build on previous work, recheck findings or retry. If omitted, an explicit read-only request after a completed read-only turn starts fresh. Other tasks continue by default. Old IDs stay in history. Use `resumeThreadId` to select one.
 
 For independent work, use one call with `tasks: [{name, prompt, ...}, ...]` for one combined notification. Each task needs a unique name and its own options. You can share a top-level `cwd`. Use separate calls only for independent notifications.
 

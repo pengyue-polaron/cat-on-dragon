@@ -327,6 +327,13 @@ export class DragonManager {
 
     let sessionMode: RunRecord["sessionMode"] = "new";
     let resumeThreadId: string | undefined = input.resumeThreadId?.trim() || undefined;
+    // The caller knows whether the next task needs prior findings. If omitted,
+    // don't carry a completed review into another explicit read-only request.
+    const fresh = input.fresh ?? (
+      !resumeThreadId && input.sandbox === "read-only" && dragon?.lastSandbox === "read-only" &&
+      !!dragon.threadId && !!dragon.lastRunId &&
+      loadRun(this.config.stateDir, dragon.lastRunId)?.status === "completed"
+    );
 
     if (!dragon) {
       let effectiveCwd = baseCwd;
@@ -356,7 +363,7 @@ export class DragonManager {
         updatedAt: nowIso,
       };
       sessionMode = resumeThreadId ? "resume" : "new";
-    } else if (resumeThreadId) {
+    } else if (resumeThreadId || fresh) {
       if (dragon.threadId && dragon.threadId !== resumeThreadId) {
         dragon.history.push({
           engine: dragon.engine ?? "codex",
@@ -379,31 +386,7 @@ export class DragonManager {
         dragon.lastReasoningEffort = input.reasoningEffort;
       }
       dragon.updatedAt = nowIso;
-      sessionMode = "resume";
-    } else if (input.fresh) {
-      if (dragon.threadId) {
-        dragon.history.push({
-          engine: dragon.engine ?? "codex",
-          threadId: dragon.threadId,
-          archivedAt: nowIso,
-          reason: "fresh",
-          lastRunId: dragon.lastRunId,
-        });
-        if (dragon.history.length > 20) {
-          dragon.history = dragon.history.slice(-20);
-        }
-        dragon.threadId = undefined;
-      }
-      dragon.codexHome = isOpenCode ? undefined : this.config.codexHome;
-      if (input.cwd && !dragon.worktreePath) {
-        dragon.cwd = baseCwd;
-      }
-      dragon.lastSandbox = sandbox;
-      if (input.reasoningEffort !== undefined) {
-        dragon.lastReasoningEffort = input.reasoningEffort;
-      }
-      dragon.updatedAt = nowIso;
-      sessionMode = "fresh";
+      sessionMode = resumeThreadId ? "resume" : "fresh";
     } else {
       // Resume existing thread if present; otherwise fresh start under existing dragon
       if (dragon.threadId) {
@@ -433,7 +416,7 @@ export class DragonManager {
     }
 
     dragon.engine = engine;
-    if (model !== undefined || input.fresh) dragon.lastModel = model;
+    if (model !== undefined || fresh) dragon.lastModel = model;
     if (isOpenCode) dragon.lastReasoningEffort = undefined;
 
     // Non-blocking informational note if another dragon is active in the exact same cwd

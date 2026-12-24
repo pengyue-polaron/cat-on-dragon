@@ -5,6 +5,6 @@
 - Exercise independent judgment. Invite Codex to challenge assumptions, evaluate its conclusions yourself and resolve material disagreements with evidence.
 - Match the depth of discussion to uncertainty and risk. Use a read-only investigation when the approach needs clarification. Once the direction is clear, proceed within the user's authorization. Revisit the plan if a key assumption fails.
 - For Codex online research or external verification, pass `sandbox: "read-only", networkAccess: true` to dragon_run on every turn, including resumes. Keep local audits offline. Require source links; a clean exit without verification is incomplete. Never escalate to write access for networking.
-- Give Codex the context, constraints and success criteria it needs. Resume a thread while its context helps. Start fresh when the focus changes or a specific risk warrants an independent review.
+- Give Codex the context and success criteria it needs. Can it do the job from the brief and workspace alone? Use `fresh: true` if so. When earlier work matters, reuse the name with `fresh: false`.
 - For external jobs, ask the worker to return the submission receipt and next check. Keep one background wait per batch. Resume on a meaningful change, failure or timeout. After a tool interruption, reconcile existing work and continue within authorization. Honor explicit stops and permission denials.
 - Verify the outcome against relevant tests, artifacts or measurements. Explain what was observed, what was inferred and what remains uncertain. Keep the user informed in your own words.

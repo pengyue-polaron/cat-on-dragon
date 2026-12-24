@@ -24,7 +24,7 @@ Most multi-agent plugins either wrap Codex as a stateless one-shot tool (losing 
 **Cat on Dragon** follows the Bitter Lesson and Unix philosophy:
 
 1. **One conversational partner**: you only talk to Antigravity; both engines stay behind a tiny 4-verb control plane.
-2. **Named, persistent Dragons**: each Dragon remembers its Codex thread or OpenCode session ID across turns—and Antigravity decides freely when to `resume`, start `fresh` (keeping old `threadId`s in history), adopt an existing external thread (`resumeThreadId`), or spin up a read-only Dragon for review.
+2. **Context per task**. A Dragon keeps its name and workspace. Set `fresh: true` for an independent task or `fresh: false` when earlier work matters. If omitted, an explicit read-only request after a completed read-only turn starts a clean thread. Other turns keep the existing thread. Use `dragon_status(includeHistory: true)` to find previous IDs and `resumeThreadId` to select one.
 3. **Compact replies**: `dragon_run` returns status, duration, context size, compactions and the reply. Use `dragon_status` for diagnostics. Verify changes directly in the workspace.
 4. **Codex per-turn permissions**: explicit `sandbox` takes precedence over `CRD_DEFAULT_SANDBOX`, then host defaults apply. Set `sandbox: "read-only"` on each audit turn, including resumes.
    For public web/API verification add `networkAccess: true` alongside explicit `sandbox: "read-only"` on each turn (requires Codex named permissions). Look for `read-only+network`. This enables outbound requests, not a search tool. Do not send private data.
@@ -66,8 +66,8 @@ Antigravity runs `dragon_run` as a background tool. Use a single `name` and `pro
 ```json
 {
   "tasks": [
-    {"name":"audit","prompt":"Review the implementation.","sandbox":"read-only"},
-    {"name":"tests","prompt":"Run the regression suite.","sandbox":"workspace-write"}
+    {"name":"audit","prompt":"Review the implementation.","sandbox":"read-only","fresh":true},
+    {"name":"tests","prompt":"Recheck the failures you found.","sandbox":"workspace-write","fresh":false}
   ]
 }
 ```

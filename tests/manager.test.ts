@@ -156,7 +156,7 @@ test("full lifecycle: host full-access inheritance, resume, fresh+history, file 
     const audit = { name: "research", cwd: repoDir, prompt: "check references" };
     assert.throws(() => manager.dragonRun({ ...audit, networkAccess: true }), /explicit sandbox/);
     for (const [mode, online] of [["new", true], ["resume", true], ["resume", false]] as const) {
-      const result = manager.dragonRun({ ...audit, sandbox: "read-only", networkAccess: online || undefined });
+      const result = manager.dragonRun({ ...audit, sandbox: "read-only", fresh: false, networkAccess: online || undefined });
       assert.equal(result.text.includes("read-only+network"), online);
       const report = await manager.dragonWait({
         names: [audit.name], cwd: repoDir, timeoutSeconds: 15, toolSummary: "Check network mode",
