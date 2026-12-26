@@ -118,10 +118,35 @@ function waitForExit(children: ChildProcess[], delay: number, signal?: AbortSign
   });
 }
 
+// Keep a combined notification readable. The complete reply belongs to the run.
+const DEFAULT_PREVIEW = 4000;
+
+function preview(message: string, outputPath: string, limit: number): string {
+  if (message.length <= limit) return message;
+  const prefix = message.slice(0, limit);
+  const paragraph = prefix.lastIndexOf("\n\n");
+  const line = prefix.lastIndexOf("\n");
+  const end = paragraph >= limit / 2 ? paragraph : line > 0 ? line : limit;
+  const lead = prefix.slice(0, end).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  const headings: string[] = [];
+  let offset = 0;
+  for (const [index, text] of message.split("\n").entries()) {
+    const title = limit > 0 && offset >= end && /^#{1,3}\s+(.{1,72})$/.exec(text.trimEnd());
+    if (title) headings.push(`L${index + 1} ${title[1]}`);
+    if (headings.length === 6) break;
+    offset += text.length + 1;
+  }
+  return [
+    lead,
+    `[Preview of ${message.length} chars. Check relevant lines as needed in ${outputPath}]`,
+    ...headings,
+  ].join("\n");
+}
+
 export function formatRunReport(
   dragon: Pick<DragonRecord, "name">,
   run: RunRecord,
-  maxOutputChars = 12000
+  maxOutputChars = DEFAULT_PREVIEW
 ): string {
   const elapsed =
     run.durationMs !== undefined
@@ -139,11 +164,10 @@ export function formatRunReport(
   }
 
   if (run.lastAgentMessage) {
-    let body = run.lastAgentMessage.trim();
-    if (body.length > maxOutputChars) {
-      body = `${body.slice(0, maxOutputChars)}\n\n... [truncated ${body.length - maxOutputChars} chars; full output at ${run.outputPath}]`;
-    }
-    lines.push("", isTerminalStatus(run.status) ? body : `Progress: ${body}`);
+    const body = isTerminalStatus(run.status)
+      ? preview(run.lastAgentMessage, run.outputPath, maxOutputChars)
+      : `Progress: ${run.lastAgentMessage.slice(0, maxOutputChars)}`;
+    lines.push("", body);
   } else if (run.status === "completed") {
     lines.push("", `No final reply. Check ${run.eventsPath}`);
   }
@@ -561,7 +585,7 @@ export class DragonManager {
   ): Promise<{ text: string; timedOut: boolean; runs: RunRecord[] }> {
     const mode = input.mode ?? "all";
     const timeoutSeconds = Math.min(86400, Math.max(1, Math.round(input.timeoutSeconds ?? 86400)));
-    const maxOutputChars = input.maxOutputChars ?? 12000;
+    const maxOutputChars = input.maxOutputChars ?? Math.min(DEFAULT_PREVIEW, Math.floor(6000 / targets.length));
     const deadline = Date.now() + timeoutSeconds * 1000;
     let tick = 0;
     let lastProgressSentAt = 0;
@@ -674,12 +698,8 @@ export class DragonManager {
         if (reconciled.error) lines.push(`- **Error**: ${reconciled.error}`);
 
         if (isTerminalStatus(reconciled.status) && reconciled.lastAgentMessage) {
-          const cap = input.maxOutputChars ?? 4000;
-          const body =
-            reconciled.lastAgentMessage.length > cap
-              ? `${reconciled.lastAgentMessage.slice(0, cap)}\n... [truncated]`
-              : reconciled.lastAgentMessage;
-          lines.push("", "### Last Reply", body);
+          lines.push("", "### Last Reply", preview(reconciled.lastAgentMessage, reconciled.outputPath,
+            input.maxOutputChars ?? DEFAULT_PREVIEW));
         }
       }
 

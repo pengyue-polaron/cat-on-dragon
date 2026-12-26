@@ -275,7 +275,8 @@ async function main(): Promise<void> {
     let status: RunRecord["status"];
     let errMsg = run.error ?? (turnCompleted ? undefined : streamError);
 
-    if (openCode && run.lastAgentMessage) {
+    if (run.lastAgentMessage && (openCode || !fs.existsSync(spec.outputPath))) {
+      // Event-only Codex clients may leave no -o file. Keep the preview link usable.
       fs.writeFileSync(spec.outputPath, run.lastAgentMessage, { mode: 0o600 });
     } else if (!openCode && !run.lastAgentMessage?.trim()) {
       // A final reply may be present only in Codex's -o output.

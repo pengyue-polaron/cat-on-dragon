@@ -25,7 +25,7 @@ Most multi-agent plugins either wrap Codex as a stateless one-shot tool (losing 
 
 1. **One conversational partner**: you only talk to Antigravity; both engines stay behind a tiny 4-verb control plane.
 2. **Context per task**. A Dragon keeps its name and workspace. Set `fresh: true` for an independent task or `fresh: false` when earlier work matters. If omitted, an explicit read-only request after a completed read-only turn starts a clean thread. Other turns keep the existing thread. Use `dragon_status(includeHistory: true)` to find previous IDs and `resumeThreadId` to select one.
-3. **Compact replies**: `dragon_run` returns status, duration, context size, compactions and the reply. Use `dragon_status` for diagnostics. Verify changes directly in the workspace.
+3. **Compact replies**. Ask for a short verdict with decisive evidence and unresolved disagreements up front. Long replies link to the complete file with section line numbers for targeted checks. By default `dragon_run` and `dragon_wait` preview up to 4,000 characters per reply, sharing 6,000 across a batch. Pass top-level `maxOutputChars` to set an explicit per-reply limit, including on `dragon_status`.
 4. **Codex per-turn permissions**: explicit `sandbox` takes precedence over `CRD_DEFAULT_SANDBOX`, then host defaults apply. Set `sandbox: "read-only"` on each audit turn, including resumes.
    For public web/API verification add `networkAccess: true` alongside explicit `sandbox: "read-only"` on each turn (requires Codex named permissions). Look for `read-only+network`. This enables outbound requests, not a search tool. Do not send private data.
 

@@ -17470,7 +17470,29 @@ function waitForExit(children, delay, signal) {
     if (signal?.aborted) done();
   });
 }
-function formatRunReport(dragon, run, maxOutputChars = 12e3) {
+var DEFAULT_PREVIEW = 4e3;
+function preview(message, outputPath, limit) {
+  if (message.length <= limit) return message;
+  const prefix = message.slice(0, limit);
+  const paragraph = prefix.lastIndexOf("\n\n");
+  const line = prefix.lastIndexOf("\n");
+  const end = paragraph >= limit / 2 ? paragraph : line > 0 ? line : limit;
+  const lead = prefix.slice(0, end).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  const headings = [];
+  let offset = 0;
+  for (const [index, text] of message.split("\n").entries()) {
+    const title = limit > 0 && offset >= end && /^#{1,3}\s+(.{1,72})$/.exec(text.trimEnd());
+    if (title) headings.push(`L${index + 1} ${title[1]}`);
+    if (headings.length === 6) break;
+    offset += text.length + 1;
+  }
+  return [
+    lead,
+    `[Preview of ${message.length} chars. Check relevant lines as needed in ${outputPath}]`,
+    ...headings
+  ].join("\n");
+}
+function formatRunReport(dragon, run, maxOutputChars = DEFAULT_PREVIEW) {
   const elapsed = run.durationMs !== void 0 ? formatDuration(run.durationMs) : formatDuration(Date.now() - new Date(run.startedAt).getTime());
   const lines = [
     `${dragon.name} | ${run.status.toUpperCase()} | ${elapsed} | ${run.sessionMode} \xB7 ${run.engine ?? "codex"} ${run.model ?? "default"} \xB7 ${run.sandbox}${run.networkAccess ? "+network" : ""} | context=${formatTokens(run.contextTokens)} | compactions=${run.compactions}`
@@ -17481,13 +17503,8 @@ function formatRunReport(dragon, run, maxOutputChars = 12e3) {
     lines.push(`Check existing work before retrying. Inspect dragon_status(name: "${dragon.name}") for resume details.`);
   }
   if (run.lastAgentMessage) {
-    let body = run.lastAgentMessage.trim();
-    if (body.length > maxOutputChars) {
-      body = `${body.slice(0, maxOutputChars)}
-
-... [truncated ${body.length - maxOutputChars} chars; full output at ${run.outputPath}]`;
-    }
-    lines.push("", isTerminalStatus(run.status) ? body : `Progress: ${body}`);
+    const body = isTerminalStatus(run.status) ? preview(run.lastAgentMessage, run.outputPath, maxOutputChars) : `Progress: ${run.lastAgentMessage.slice(0, maxOutputChars)}`;
+    lines.push("", body);
   } else if (run.status === "completed") {
     lines.push("", `No final reply. Check ${run.eventsPath}`);
   }
@@ -17826,7 +17843,7 @@ var DragonManager = class {
   async waitForRuns(targets, input, onProgress) {
     const mode = input.mode ?? "all";
     const timeoutSeconds = Math.min(86400, Math.max(1, Math.round(input.timeoutSeconds ?? 86400)));
-    const maxOutputChars = input.maxOutputChars ?? 12e3;
+    const maxOutputChars = input.maxOutputChars ?? Math.min(DEFAULT_PREVIEW, Math.floor(6e3 / targets.length));
     const deadline = Date.now() + timeoutSeconds * 1e3;
     let tick = 0;
     let lastProgressSentAt = 0;
@@ -17922,10 +17939,11 @@ var DragonManager = class {
         lines.push(`- **Logs**: \`${reconciled.eventsPath}\``);
         if (reconciled.error) lines.push(`- **Error**: ${reconciled.error}`);
         if (isTerminalStatus(reconciled.status) && reconciled.lastAgentMessage) {
-          const cap = input.maxOutputChars ?? 4e3;
-          const body = reconciled.lastAgentMessage.length > cap ? `${reconciled.lastAgentMessage.slice(0, cap)}
-... [truncated]` : reconciled.lastAgentMessage;
-          lines.push("", "### Last Reply", body);
+          lines.push("", "### Last Reply", preview(
+            reconciled.lastAgentMessage,
+            reconciled.outputPath,
+            input.maxOutputChars ?? DEFAULT_PREVIEW
+          ));
         }
       }
       return { text: lines.join("\n") };
@@ -18017,6 +18035,11 @@ var DragonManager = class {
 };
 
 // src/server.ts
+var outputLimit = {
+  type: "integer",
+  minimum: 0,
+  description: "Maximum reply characters per Dragon. Default previews include section line numbers for selective reading. Increase only for a required long deliverable."
+};
 var taskFields = {
   engine: {
     type: "string",
@@ -18029,7 +18052,7 @@ var taskFields = {
   },
   prompt: {
     type: "string",
-    description: "Task or follow-up instruction for this dragon."
+    description: "Task or follow-up. Ask for a short verdict first with decisive evidence, disagreements and uncertainties. Keep requested deliverables complete. Put supporting detail under headings."
   },
   cwd: {
     type: "string",
@@ -18074,6 +18097,7 @@ var TOOLS = [
       type: "object",
       properties: {
         ...taskFields,
+        maxOutputChars: outputLimit,
         tasks: {
           type: "array",
           minItems: 1,
@@ -18109,10 +18133,7 @@ var TOOLS = [
           type: "number",
           description: "Max seconds to wait (default and maximum 86400)."
         },
-        maxOutputChars: {
-          type: "number",
-          description: "Max characters of each dragon's final reply to inline (default 12000; full text is always saved on disk)."
-        },
+        maxOutputChars: outputLimit,
         toolSummary: {
           type: "string",
           description: "Concise 2-5 word label shown in the status bar while waiting (e.g. 'Dragon UI refactor')."
@@ -18146,10 +18167,7 @@ var TOOLS = [
           type: "boolean",
           description: "Show archived thread IDs for the named dragon (default false)."
         },
-        maxOutputChars: {
-          type: "number",
-          description: "Max chars of last reply to include (default 4000)."
-        }
+        maxOutputChars: outputLimit
       }
     }
   },
@@ -18220,7 +18238,7 @@ function parseTasks(args) {
 async function main() {
   const manager = new DragonManager();
   const server = new Server(
-    { name: "cat-on-dragon", version: "0.4.0" },
+    { name: "cat-on-dragon", version: "0.4.1" },
     { capabilities: { tools: {} } }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -18238,6 +18256,9 @@ async function main() {
       });
     };
     try {
+      const maxOutputChars = args.maxOutputChars;
+      if (maxOutputChars !== void 0 && (!Number.isSafeInteger(maxOutputChars) || maxOutputChars < 0))
+        throw new Error("maxOutputChars must be a nonnegative integer");
       if (name === "dragon_run") {
         const tasks = parseTasks(args);
         const notes = /* @__PURE__ */ new Set();
@@ -18253,7 +18274,7 @@ async function main() {
           }
         }
         if (!targets.length) throw new Error(errors.join("\n"));
-        const result = await manager.waitForRuns(targets, { signal }, progress);
+        const result = await manager.waitForRuns(targets, { signal, maxOutputChars }, progress);
         const text = [...errors, ...notes, result.text].join("\n");
         return { content: [{ type: "text", text }] };
       }
@@ -18265,7 +18286,7 @@ async function main() {
             cwd: typeof args.cwd === "string" ? args.cwd : void 0,
             mode: args.mode === "any" ? "any" : "all",
             timeoutSeconds: typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : void 0,
-            maxOutputChars: typeof args.maxOutputChars === "number" ? args.maxOutputChars : void 0,
+            maxOutputChars,
             signal
           },
           progress
@@ -18278,7 +18299,7 @@ async function main() {
           cwd: typeof args.cwd === "string" ? args.cwd : void 0,
           allWorkspaces: typeof args.allWorkspaces === "boolean" ? args.allWorkspaces : void 0,
           includeHistory: args.includeHistory === true,
-          maxOutputChars: typeof args.maxOutputChars === "number" ? args.maxOutputChars : void 0
+          maxOutputChars
         });
         return { content: [{ type: "text", text: result.text }] };
       }

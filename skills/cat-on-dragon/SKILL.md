@@ -23,6 +23,8 @@ Default to Codex for other tasks. Use a different name or an intentional `fresh:
 
 Choose per task. Use `fresh: true` for a self-contained brief or independent opinion. Use the same name with `fresh: false` to build on previous work, recheck findings or retry. If omitted, an explicit read-only request after a completed read-only turn starts fresh. Other tasks continue by default. Old IDs stay in history. Use `resumeThreadId` to select one.
 
+Ask for a short opening verdict with decisive evidence, disagreement and uncertainty. Keep requested deliverables complete. For long replies use the preview's line numbers to check only details that could change your decision. The linked file holds the full reply. Set top-level `maxOutputChars` to expand inline text when the task requires it.
+
 For independent work, use one call with `tasks: [{name, prompt, ...}, ...]` for one combined notification. Each task needs a unique name and its own options. You can share a top-level `cwd`. Use separate calls only for independent notifications.
 
 - Codex only: Set `sandbox: "read-only"` explicitly on every read-only turn, including resumes. Each call resolves permissions independently, in order from explicit setting to `CRD_DEFAULT_SANDBOX` to the host default. Check the reported permission.

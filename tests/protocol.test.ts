@@ -206,6 +206,26 @@ test("Codex requires a successful turn, a reply and a clean exit, even after a s
   assert.match(missing, /without a completed turn/);
 });
 
+test("a long reply has a brief preview, line references and a complete run-specific file", async t => {
+  const { connect, calls } = await fixture(t);
+  const { call } = await connect();
+  const text = "Verdict and uncertainty\n\n" + "evidence ".repeat(390) + "\n\n## Limits\n" + "detail ".repeat(200) + "tail";
+  const job = { name: "scout", prompt: text };
+  const result = await call("dragon_run", job);
+  assert.match(result, /result-Verdict and uncertainty/);
+  assert.match(result, /L5 Limits/);
+  assert.ok(!result.includes("detail "));
+  const outputPath = result.match(/in (.*last-message\.txt)\]/)![1];
+  assert.equal(fs.readFileSync(outputPath, "utf8"), "result-" + text);
+  const status = await call("dragon_status", { name: job.name, maxOutputChars: 6000 });
+  assert.ok(status.includes("result-" + text));
+  assert.match(await call("dragon_wait", { names: [job.name] }), /L5 Limits/);
+  assert.match(await call("dragon_run", { ...job, maxOutputChars: -1 }), /maxOutputChars/);
+  assert.equal(calls().join("\n").length, text.length);
+  const full = await call("dragon_run", { ...job, maxOutputChars: 6000 });
+  assert.ok(full.endsWith("tail"));
+});
+
 test("review context is selected per batch item, with recovery and history preserved", async t => {
   const { connect } = await fixture(t);
   const { call } = await connect();

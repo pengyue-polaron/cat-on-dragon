@@ -522,7 +522,7 @@ async function main() {
     stderrStream.end();
     let status;
     let errMsg = run.error ?? (turnCompleted ? void 0 : streamError);
-    if (openCode && run.lastAgentMessage) {
+    if (run.lastAgentMessage && (openCode || !import_node_fs3.default.existsSync(spec.outputPath))) {
       import_node_fs3.default.writeFileSync(spec.outputPath, run.lastAgentMessage, { mode: 384 });
     } else if (!openCode && !run.lastAgentMessage?.trim()) {
       try {

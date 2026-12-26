@@ -8,6 +8,12 @@ import {
 import { validateDragonName } from "./registry.ts";
 import { DragonManager, type DragonRunInput, type ProgressCallback } from "./manager.ts";
 
+const outputLimit = {
+  type: "integer",
+  minimum: 0,
+  description: "Maximum reply characters per Dragon. Default previews include section line numbers for selective reading. Increase only for a required long deliverable.",
+};
+
 const taskFields = {
   engine: {
     type: "string",
@@ -21,7 +27,7 @@ const taskFields = {
   },
   prompt: {
     type: "string",
-    description: "Task or follow-up instruction for this dragon.",
+    description: "Task or follow-up. Ask for a short verdict first with decisive evidence, disagreements and uncertainties. Keep requested deliverables complete. Put supporting detail under headings.",
   },
   cwd: {
     type: "string",
@@ -75,6 +81,7 @@ const TOOLS: Tool[] = [
       type: "object",
       properties: {
         ...taskFields,
+        maxOutputChars: outputLimit,
         tasks: {
           type: "array",
           minItems: 1,
@@ -112,11 +119,7 @@ const TOOLS: Tool[] = [
           type: "number",
           description: "Max seconds to wait (default and maximum 86400).",
         },
-        maxOutputChars: {
-          type: "number",
-          description:
-            "Max characters of each dragon's final reply to inline (default 12000; full text is always saved on disk).",
-        },
+        maxOutputChars: outputLimit,
         toolSummary: {
           type: "string",
           description:
@@ -152,10 +155,7 @@ const TOOLS: Tool[] = [
           type: "boolean",
           description: "Show archived thread IDs for the named dragon (default false).",
         },
-        maxOutputChars: {
-          type: "number",
-          description: "Max chars of last reply to include (default 4000).",
-        },
+        maxOutputChars: outputLimit,
       },
     },
   },
@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   const manager = new DragonManager();
 
   const server = new Server(
-    { name: "cat-on-dragon", version: "0.4.0" },
+    { name: "cat-on-dragon", version: "0.4.1" },
     { capabilities: { tools: {} } }
   );
 
@@ -246,6 +246,9 @@ async function main(): Promise<void> {
       };
 
     try {
+      const maxOutputChars = args.maxOutputChars as number | undefined;
+      if (maxOutputChars !== undefined && (!Number.isSafeInteger(maxOutputChars) || maxOutputChars < 0))
+        throw new Error("maxOutputChars must be a nonnegative integer");
       if (name === "dragon_run") {
         const tasks = parseTasks(args);
         const notes = new Set<string>();
@@ -262,7 +265,7 @@ async function main(): Promise<void> {
         }
         // Bind exact runs, even when a sibling could not start or a name is reused.
         if (!targets.length) throw new Error(errors.join("\n"));
-        const result = await manager.waitForRuns(targets, { signal }, progress);
+        const result = await manager.waitForRuns(targets, { signal, maxOutputChars }, progress);
         const text = [...errors, ...notes, result.text].join("\n");
         return { content: [{ type: "text", text }] };
       }
@@ -280,10 +283,7 @@ async function main(): Promise<void> {
               typeof args.timeoutSeconds === "number"
                 ? args.timeoutSeconds
                 : undefined,
-            maxOutputChars:
-              typeof args.maxOutputChars === "number"
-                ? args.maxOutputChars
-                : undefined,
+            maxOutputChars,
             signal,
           },
           progress
@@ -300,10 +300,7 @@ async function main(): Promise<void> {
               ? args.allWorkspaces
               : undefined,
           includeHistory: args.includeHistory === true,
-          maxOutputChars:
-            typeof args.maxOutputChars === "number"
-              ? args.maxOutputChars
-              : undefined,
+          maxOutputChars,
         });
         return { content: [{ type: "text", text: result.text }] };
       }
